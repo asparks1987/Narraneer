@@ -26,7 +26,7 @@ $runtime = Get-Content -LiteralPath (Join-Path $pack 'python-runtime.json') -Raw
 $out = [System.IO.Path]::GetFullPath($OutputDirectory)
 $cache = Join-Path $out 'build-cache'
 $null = New-Item -ItemType Directory -Force -Path $cache
-$build = Join-Path $out ("build-" + [guid]::NewGuid().ToString('N'))
+$build = Join-Path $out ("build-" + [IO.Path]::GetRandomFileName())
 $stage = Join-Path $build 'payload'
 $app = Join-Path $stage 'app'
 $pythonRoot = Join-Path $stage 'runtime'
@@ -103,6 +103,9 @@ function Add-PayloadDirectory {
         # Torch includes a >2 GiB oneDNN static library for compiling C++
         # extensions. The installed editor uses the prebuilt runtime DLLs.
         if ($relative.StartsWith('runtime\') -and $file.Extension -in @('.lib', '.pdb')) { continue }
+        if ($file.FullName.Length -gt 255) {
+            throw "WiX cannot compress this path. Set -OutputDirectory to a shorter path. File: $relative"
+        }
         $component = Get-PathId 'Component' $relative
         $script:payloadComponents.Add($component)
         $Writer.WriteStartElement('Component')
