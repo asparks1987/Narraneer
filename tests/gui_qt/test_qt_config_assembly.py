@@ -1,6 +1,6 @@
 """Config-dict assembly contract for the Qt frontend's `_assemble_config()`,
-checked against the mirrored constants in kokoro_gui/qt/spec.py."""
-from kokoro_gui.qt import spec
+checked against the mirrored constants in kokoro_hf/qt/spec.py."""
+from kokoro_hf.qt import spec
 
 
 def test_assembled_config_matches_mirrored_spec_keys(qt_app):
@@ -30,7 +30,7 @@ def test_generation_dock_state_covers_base_keys_minus_settings_owned(qt_app):
     state = qt_app.settings_dock.get_state()
     settings_owned = {"engine_id", "time_id", "lexicon"}
     # Output/format/subtitles/keep-segments live in the Export dialog now
-    # (kokoro_gui/qt/docks/export_dialog.py), not the Settings tab.
+    # (kokoro_hf/qt/docks/export_dialog.py), not the Settings tab.
     export_owned = {"filename", "out_dir", "separate", "combine", "export_subtitles"}
     # Kept per engine (grill EN5): `app.engine_settings(engine_id)`.
     engine_owned = {"lang_code", "num_threads", "voice"}
@@ -45,7 +45,7 @@ def test_fx_dock_state_covers_all_fx_preset_keys(qt_app):
 # --- generation config and the segment key closure (Claude/old/PLAN_tbaw_bundle.md 2.3) --
 
 def _clip_for(qt_app, text="hello world", preset=None):
-    from kokoro_gui.daw.models import Character
+    from kokoro_hf.daw.models import Character
 
     qt_app.document.text = text
     character = Character.from_preset_dict("NoLang", preset or {"voice": "af_sarah"})
@@ -57,7 +57,7 @@ def test_dirty_check_and_generate_hash_the_same_config_without_lang_code_in_the_
     """The character's preset carries no `lang_code`, so the app default
     fills it in for both paths: `_assemble_generation_config` decides what
     the key hashes, `_assemble_clip_config` is built on it."""
-    from kokoro_gui.engine.caching import segment_key
+    from kokoro_hf.engine.caching import segment_key
 
     clip = _clip_for(qt_app)
     text = qt_app.document.clip_text(clip)
@@ -83,8 +83,8 @@ def test_generation_config_reads_take_off_the_clip_and_carries_project_dir(qt_ap
 def test_segment_key_fn_is_memoized_and_notices_a_rewritten_voice_file(qt_app, tmp_path, monkeypatch):
     import os
 
-    from kokoro_gui.engine import runtime
-    from kokoro_gui.engine import caching
+    from kokoro_hf.engine import runtime
+    from kokoro_hf.engine import caching
 
     voices = tmp_path / "custom_voices"
     voices.mkdir(exist_ok=True)
@@ -118,7 +118,7 @@ def test_dirty_clips_on_many_clips_reads_no_files(qt_app, tmp_path, monkeypatch)
     import builtins
     import os
 
-    from kokoro_gui.daw.dirty import build_segments_from_results
+    from kokoro_hf.daw.dirty import build_segments_from_results
 
     text = " ".join(f"line{i}." for i in range(200))
     qt_app.document.text = text
@@ -152,7 +152,7 @@ def test_generation_config_carries_the_lexicon(qt_app):
 
 
 def test_lexicon_rule_dirties_only_the_clip_it_rewrites(qt_app, tmp_path):
-    from kokoro_gui.daw.dirty import build_segments_from_results, compute_expected_cache_hash
+    from kokoro_hf.daw.dirty import build_segments_from_results, compute_expected_cache_hash
 
     text = "Mr Nguyen arrived. Nobody else."
     qt_app.document.text = text
@@ -178,7 +178,7 @@ def test_lexicon_rule_dirties_only_the_clip_it_rewrites(qt_app, tmp_path):
 
 
 def test_both_paths_carry_the_segmentation_settings(qt_app):
-    from kokoro_gui.qt import spec
+    from kokoro_hf.qt import spec
 
     qt_app.settings["segment_target_words"] = 25
     qt_app.settings["segment_at_pauses"] = False
@@ -193,7 +193,7 @@ def test_both_paths_carry_the_segmentation_settings(qt_app):
 
 
 def test_changing_the_word_target_restales_clips_whose_pieces_move(qt_app, tmp_path):
-    from kokoro_gui.daw.dirty import build_segments_from_results, compute_expected_cache_hash, predict_segment_texts
+    from kokoro_hf.daw.dirty import build_segments_from_results, compute_expected_cache_hash, predict_segment_texts
 
     text = "w1 w2 w3 w4. w5 w6. w7 w8 w9 w10."
     qt_app.settings["segment_target_words"] = 5
@@ -245,8 +245,8 @@ def test_variant_override_swaps_the_voice_on_a_cloning_backend(qt_app, monkeypat
 def _mixed_engine_project(qt_app, monkeypatch):
     """An Audio8 character first (so it's the active engine with nothing
     selected) and a Kokoro one, each with a clip."""
-    from kokoro_gui.daw.models import Character
-    from kokoro_gui.engines import audio8_tts
+    from kokoro_hf.daw.models import Character
+    from kokoro_hf.engines import audio8_tts
 
     monkeypatch.setattr(audio8_tts, "_get_model", lambda: (object(), object()))
     document = qt_app.document
@@ -262,7 +262,7 @@ def _mixed_engine_project(qt_app, monkeypatch):
 
 
 def test_each_clip_generates_with_its_own_engines_language(qt_app, monkeypatch):
-    from kokoro_gui.engines.audio8_tts import AUDIO8_LANGUAGE_CHOICES
+    from kokoro_hf.engines.audio8_tts import AUDIO8_LANGUAGE_CHOICES
 
     audio8_clip, kokoro_clip = _mixed_engine_project(qt_app, monkeypatch)
     kokoro_languages = {code for _label, code in qt_app.backend_for(kokoro_clip).get_languages()}

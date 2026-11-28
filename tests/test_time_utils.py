@@ -1,11 +1,11 @@
-"""format_duration (kokoro_gui/engine/time_utils.py) - the fix for the
+"""format_duration (kokoro_hf/engine/time_utils.py) - the fix for the
 elapsed/ETA display "resetting" past the one-hour mark. The old
 `time.strftime('%M:%S', time.gmtime(seconds))` never carried minutes into an
 hours field, so e.g. 3661s ("1:01:01") printed as "01:01", indistinguishable
 from 61s."""
 import pytest
 
-from kokoro_gui.engine.time_utils import format_duration
+from kokoro_hf.engine.time_utils import format_duration
 
 
 @pytest.mark.parametrize("seconds,expected", [

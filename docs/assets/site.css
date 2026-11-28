@@ -1,6 +1,6 @@
-/* KokoroGUI docs site: shared tokens and components.
+/* KokoroHF docs site: shared tokens and components.
    The look borrows from the app itself: its dark and light palettes
-   (kokoro_gui/qt/theme.py), the eight character colors
+   (kokoro_hf/qt/theme.py), the eight character colors
    (daw/models.py DEFAULT_HIGHLIGHT_PALETTE), a transcript with a speaker
    gutter, and a timeline with a playhead. Pages add a short <style> block
    only for layouts no other page uses. */

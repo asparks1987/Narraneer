@@ -2,9 +2,9 @@
 1): menu bar, 2x2 dock grid, Transport dock, workspaces, theme, Options."""
 from PySide6.QtCore import Qt
 
-from kokoro_gui.engines import audio8_tts
-from kokoro_gui.qt import theme
-from kokoro_gui.qt.workspace import ADVANCED, SIMPLE
+from kokoro_hf.engines import audio8_tts
+from kokoro_hf.qt import theme
+from kokoro_hf.qt.workspace import ADVANCED, SIMPLE
 
 
 def _menu_titles(app):
@@ -35,7 +35,7 @@ def test_edit_menu_actions(qt_app):
 def test_options_menu_holds_settings_device_theme_and_toggles(qt_app):
     # No Engine menu: each character picks its engine (grill V3).
     texts = _action_texts(qt_app.options_menu)
-    assert texts[:3] == ["Settings...", "Device", "Theme"]
+    assert texts[:4] == ["Settings...", "Hugging Face Space…", "Device", "Theme"]
     assert "Copy carries character/FX" in texts
     assert "Paste splits character/FX" in texts
     assert any(t.startswith("JIT streaming") for t in texts)
@@ -210,7 +210,7 @@ def test_workspace_edits_are_captured_per_workspace_and_reset_forgets_them(qt_ap
 
 
 def test_legacy_dock_state_keys_migrate_into_advanced(qt_app):
-    from kokoro_gui.qt.workspace import WorkspaceManager
+    from kokoro_hf.qt.workspace import WorkspaceManager
 
     settings = {"dock_state": "AAAA", "geometry": "BBBB"}
     WorkspaceManager(qt_app, settings)
@@ -290,11 +290,11 @@ def test_space_shortcuts_toggle_the_transport(qt_app):
 
 
 def test_window_title_names_the_project_and_marks_pending_saves(qt_app):
-    assert qt_app.windowTitle() == "Untitled - KokoroGUI"
+    assert qt_app.windowTitle() == "Untitled - KokoroHF"
     qt_app.schedule_save()
-    assert qt_app.windowTitle() == "Untitled* - KokoroGUI"
+    assert qt_app.windowTitle() == "Untitled* - KokoroHF"
     qt_app.save_settings()  # nothing changed: the digest matches, so no star
-    assert qt_app.windowTitle() == "Untitled - KokoroGUI"
+    assert qt_app.windowTitle() == "Untitled - KokoroHF"
     qt_app.document.text = "an edit"
     qt_app.save_settings()
-    assert qt_app.windowTitle() == "Untitled* - KokoroGUI"
+    assert qt_app.windowTitle() == "Untitled* - KokoroHF"

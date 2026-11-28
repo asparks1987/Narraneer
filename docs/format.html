@@ -3,13 +3,13 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>The .tbaw project format · KokoroGUI</title>
+<title>The .tbaw project format · KokoroHF</title>
 <meta name="description" content="What a .tbaw (text-based audio workflow) project file contains: the manifest, document.json, project.json, generated audio named by segment key, and per-engine voices. Enough to read or write one from another tool." />
 <meta name="robots" content="index, follow, max-image-preview:large" />
 <link rel="canonical" href="https://asparks1987.github.io/KokoroHF/format.html" />
 <meta name="theme-color" content="#1e1f22" />
-<meta property="og:site_name" content="KokoroGUI" />
-<meta property="og:title" content="The .tbaw project format · KokoroGUI" />
+<meta property="og:site_name" content="KokoroHF" />
+<meta property="og:title" content="The .tbaw project format · KokoroHF" />
 <meta property="og:description" content="What a .tbaw (text-based audio workflow) project file contains: the manifest, document.json, project.json, generated audio named by segment key, and per-engine voices. Enough to read or write one from another tool." />
 <meta property="og:type" content="article" />
 <meta property="og:url" content="https://asparks1987.github.io/KokoroHF/format.html" />
@@ -23,7 +23,7 @@
     {
       "@type": "ListItem",
       "position": 1,
-      "name": "KokoroGUI",
+      "name": "KokoroHF",
       "item": "https://asparks1987.github.io/KokoroHF/"
     },
     {
@@ -57,7 +57,7 @@
         <g fill="var(--c2)"><rect x="12" y="41" width="4" height="8" rx="2"/><rect x="19" y="36" width="4" height="18" rx="2"/><rect x="26" y="39" width="4" height="12" rx="2"/></g>
         <g fill="var(--c3)"><rect x="33" y="34" width="4" height="22" rx="2"/><rect x="40" y="39" width="4" height="12" rx="2"/><rect x="47" y="42" width="4" height="6" rx="2"/></g>
       </svg>
-      <span class="brand-word">KokoroGUI<span class="ver">TBAW · 4.0 beta</span></span>
+      <span class="brand-word">KokoroHF<span class="ver">TBAW · 4.0 beta</span></span>
     </a>
     <div class="navlinks">
       <a href="index.html#workflows">Workflows</a>
@@ -149,7 +149,7 @@
             <tr><td>version</td><td>Integer, currently <code>1</code>. A reader refuses a bundle whose version is higher than the one it implements.</td></tr>
             <tr><td>requires</td><td>List of feature names the bundle depends on: <code>"takes"</code> when a clip has parked takes, <code>"nested"</code> when it holds a subproject, <code>"imported"</code> when a clip plays imported audio (a music bed or a recording) or a run carries imported word timing. A reader refuses, by name, any feature it doesn't implement, which is how a newer version adds something an old build can't fake. A bundle with none of them opens in 4.0.</td></tr>
             <tr><td>project_id</td><td>Random id, stable across Save As. It names the working copy under <code>cache/projects/</code> and is what crash recovery keys on, not the path.</td></tr>
-            <tr><td>created_by</td><td>e.g. <code>"KokoroGUI 4.0.0"</code>.</td></tr>
+            <tr><td>created_by</td><td>e.g. <code>"KokoroHF 4.0.2"</code>.</td></tr>
             <tr><td>created / modified</td><td>ISO 8601 local timestamps, seconds precision. <code>created</code> is carried from the previous manifest.</td></tr>
             <tr><td>includes</td><td><code>{"generated_audio": bool, "imported_audio": bool, "projects": [id, ...], "video": bool}</code>. Whether generated audio was bundled; whether the bundle carries at least one file under <code>audio/imported/</code>; the ids of the embedded subprojects under <code>projects/</code>; and whether it carries the reference video under <code>video/</code>. A bundle saved without generated audio regenerates its clips on open.</td></tr>
             <tr><td>audio.format</td><td><code>"wav"</code> or <code>"flac"</code>: the format new segments are written in.</td></tr>
@@ -328,7 +328,7 @@
         <g fill="var(--c2)"><rect x="12" y="41" width="4" height="8" rx="2"/><rect x="19" y="36" width="4" height="18" rx="2"/><rect x="26" y="39" width="4" height="12" rx="2"/></g>
         <g fill="var(--c3)"><rect x="33" y="34" width="4" height="22" rx="2"/><rect x="40" y="39" width="4" height="12" rx="2"/><rect x="47" y="42" width="4" height="6" rx="2"/></g>
       </svg>
-          <span class="brand-word">KokoroGUI</span>
+          <span class="brand-word">KokoroHF</span>
         </a>
         <p class="blurb">A text-based audio workflow. Write the transcript, cast the characters, and the audio follows the text. Not affiliated with the Kokoro or Audio8 model authors.</p>
       </div>
@@ -360,7 +360,7 @@
       </div>
     </div>
     <div class="bottom">
-      <span>Apache-2.0 · KokoroGUI 4.0 beta</span>
+      <span>Apache-2.0 · KokoroHF 4.0 beta</span>
       <span>Kokoro by hexgrad · Audio8 models by Audio8 · Pedalboard by Spotify</span>
     </div>
   </div>

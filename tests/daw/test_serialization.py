@@ -1,8 +1,8 @@
-"""Tests for kokoro_gui/daw/serialization.py's document.json round trip."""
+"""Tests for kokoro_hf/daw/serialization.py's document.json round trip."""
 import json
 
-from kokoro_gui.daw.models import Character, Clip, Document, Run, Segment, Track
-from kokoro_gui.daw.serialization import (
+from kokoro_hf.daw.models import Character, Clip, Document, Run, Segment, Track
+from kokoro_hf.daw.serialization import (
     document_from_dict,
     document_to_dict,
     load_document,
@@ -86,11 +86,11 @@ def test_load_document_corrupt_json_returns_none(tmp_path):
 def test_generated_clip_round_trips_through_save_and_load(tmp_path, engine, fake_pipeline, make_config):
     """Segment round-tripping was previously only exercised with hand-built
     data (see _sample_document above) - this drives it through the actual
-    per-clip Generate path (kokoro_gui/engine/conversion.py's
+    per-clip Generate path (kokoro_hf/engine/conversion.py's
     generate_clip_audio) so real generation-shaped Segments are covered too."""
     import asyncio
 
-    from kokoro_gui.daw.dirty import compute_expected_cache_hash
+    from kokoro_hf.daw.dirty import compute_expected_cache_hash
 
     character = Character.from_preset_dict("Alice", {"voice": "af_heart", "speed": 1.0})
     track = Track(name="Alice", character_id=character.id)
@@ -303,7 +303,7 @@ def test_segment_range_round_trips_and_is_left_out_when_unset():
 
 
 def test_rewrite_audio_paths_walks_parked_takes():
-    from kokoro_gui.daw.serialization import rewrite_audio_paths
+    from kokoro_hf.daw.serialization import rewrite_audio_paths
 
     doc = _sample_document()
     doc.clips[0].segments[0].audio_path = "a.wav"

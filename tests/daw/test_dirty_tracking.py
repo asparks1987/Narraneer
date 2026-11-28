@@ -1,14 +1,14 @@
-"""Tests for kokoro_gui/daw/dirty.py - verifies it stays a thin, faithful
-read of kokoro_gui/engine/caching.py's own cache-hash/segment-prediction
+"""Tests for kokoro_hf/daw/dirty.py - verifies it stays a thin, faithful
+read of kokoro_hf/engine/caching.py's own cache-hash/segment-prediction
 logic rather than a second, divergent implementation (same spirit as
 tests/test_meta_caching_policy.py's policing of tests/test_caching.py)."""
-from kokoro_gui.daw.dirty import (
+from kokoro_hf.daw.dirty import (
     compute_expected_cache_hash,
     is_clip_dirty,
     predict_segment_texts,
 )
-from kokoro_gui.daw.models import Clip, Segment
-from kokoro_gui.engine.caching import compute_cache_key
+from kokoro_hf.daw.models import Clip, Segment
+from kokoro_hf.engine.caching import compute_cache_key
 
 
 def _config(**overrides):
@@ -119,7 +119,7 @@ import os
 
 import pytest
 
-from kokoro_gui.engine.caching import segment_key
+from kokoro_hf.engine.caching import segment_key
 
 
 class _FakeBackend:
@@ -232,7 +232,7 @@ def test_segment_without_audio_path_is_not_treated_as_missing():
 
 
 def test_build_segments_from_results_stamps_key_take_and_version_from_the_engine():
-    from kokoro_gui.daw.dirty import build_segments_from_results, take_from_results
+    from kokoro_hf.daw.dirty import build_segments_from_results, take_from_results
 
     results = [
         {"path": "a.wav", "text": "hello", "duration": 1.0, "cache_key": "k1", "take": 2, "engine_version": "v"},
@@ -250,7 +250,7 @@ def test_build_segments_from_results_stamps_key_take_and_version_from_the_engine
 # ---------------------------------------------------------------------------
 
 def _generated_under_lexicon(text, config):
-    from kokoro_gui.daw.dirty import spoken_text
+    from kokoro_hf.daw.dirty import spoken_text
 
     spoken = spoken_text(text, config)
     cache_hash = compute_expected_cache_hash(text, config)
@@ -330,7 +330,7 @@ def test_turning_a_boundary_toggle_off_dirties_the_clips_it_moves():
 
 
 def test_build_segments_stamps_words_onset_and_tail():
-    from kokoro_gui.daw.dirty import build_segments_from_results
+    from kokoro_hf.daw.dirty import build_segments_from_results
 
     results = [{"text": "Hi there.", "path": "k_0.wav", "duration": 1.0, "cache_key": "k",
                 "words": [["Hi", 0.0, 0.3], ["there.", 0.4, 0.9]], "onset_s": 0.02, "tail_s": 0.05}]
@@ -343,8 +343,8 @@ def test_build_segments_stamps_words_onset_and_tail():
 
 
 def test_carry_segment_timing_fills_a_cache_hit_from_the_old_segment():
-    from kokoro_gui.daw.dirty import carry_segment_timing
-    from kokoro_gui.daw.models import Segment
+    from kokoro_hf.daw.dirty import carry_segment_timing
+    from kokoro_hf.daw.models import Segment
 
     old = Segment(order_index=0, cache_key="k", audio_path="k_0.wav", words=[["a", 0.0, 0.1]],
                   onset_s=0.01, tail_s=0.02)
@@ -360,7 +360,7 @@ def test_carry_segment_timing_fills_a_cache_hit_from_the_old_segment():
 # ---------------------------------------------------------------------------
 
 def test_a_tag_is_never_its_own_predicted_segment():
-    from kokoro_gui.daw.dirty import spoken_text
+    from kokoro_hf.daw.dirty import spoken_text
 
     text = "[Old Man:Big Hall]: " + " ".join(f"v{i}" for i in range(9)) + "."
     config = _config(segment_target_words=4)

@@ -1,0 +1,2 @@
+APP_NAME = "KokoroHF"
+APP_VERSION = "4.0.2"

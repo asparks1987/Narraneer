@@ -1,11 +1,11 @@
-"""Tests for kokoro_gui/qt/waveform_data.py's min/max peak decimation - pure
+"""Tests for kokoro_hf/qt/waveform_data.py's min/max peak decimation - pure
 NumPy, no Qt import at all, mirroring tests/test_caching.py's convention of
 testing this logic with zero GUI dependency."""
 import numpy as np
 import pytest
 import soundfile as sf
 
-from kokoro_gui.qt.waveform_data import compute_peaks, load_peaks_from_file
+from kokoro_hf.qt.waveform_data import compute_peaks, load_peaks_from_file
 
 
 def test_mono_basic_peaks():

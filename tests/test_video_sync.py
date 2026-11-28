@@ -1,7 +1,7 @@
-"""kokoro_gui/qt/video_sync.py: how the reference video follows the
+"""kokoro_hf/qt/video_sync.py: how the reference video follows the
 transport (phase 5, TB16). Pure functions, no Qt and no QtMultimedia, so
 this runs in the non-GUI suite."""
-from kokoro_gui.qt import video_sync
+from kokoro_hf.qt import video_sync
 
 
 def test_target_is_transport_time_plus_offset_in_ms():

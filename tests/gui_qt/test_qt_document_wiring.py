@@ -1,10 +1,10 @@
-"""Tests confirming kokoro_gui.daw.models.Document is actually wired into a
+"""Tests confirming kokoro_hf.daw.models.Document is actually wired into a
 running QtTTSApp (Workstream 2's document_state.load_or_create_document call
 in app.py's __init__, and the autosave -> project dir -> resume round trip)."""
 import os
 
-import kokoro_gui.qt.app as qt_app_module
-from kokoro_gui.daw.serialization import load_document
+import kokoro_hf.qt.app as qt_app_module
+from kokoro_hf.daw.serialization import load_document
 
 
 def test_fresh_app_has_a_populated_document(qt_app):
@@ -48,14 +48,14 @@ def test_document_persists_across_app_construction(qt_app, tmp_path):
 def test_legacy_document_json_next_to_the_config_migrates_on_launch(qt_app, tmp_path):
     """The 4.0-preview implicit `document.json` becomes `document.tbaw` on the
     first launch that finds it."""
-    from kokoro_gui.daw.models import Character, Document
-    from kokoro_gui.qt import project as project_io
+    from kokoro_hf.daw.models import Character, Document
+    from kokoro_hf.qt import project as project_io
 
     qt_app.close()
     doc = Document.from_plain_text("legacy words", characters=[Character.from_preset_dict("L", {})])
     project_io.save_json_project(doc, qt_app_module.DOCUMENT_FILE, {})
     qt_app.settings["last_project"] = None
-    import kokoro_gui.qt.settings as qt_settings
+    import kokoro_hf.qt.settings as qt_settings
 
     qt_settings.save_settings(qt_app_module.CONFIG_FILE, qt_app.settings)
 
@@ -73,7 +73,7 @@ def test_legacy_document_json_next_to_the_config_migrates_on_launch(qt_app, tmp_
 
 
 def test_switching_in_a_document_resolves_linked_characters(qt_app):
-    from kokoro_gui.daw.models import Character, Document
+    from kokoro_hf.daw.models import Character, Document
 
     library = qt_app.character_library
     library_id = library.save(Character.from_preset_dict("Narrator", {"voice": "am_adam"}, highlight_color="#e0655c"))
@@ -89,7 +89,7 @@ def test_switching_in_a_document_resolves_linked_characters(qt_app):
 
 
 def test_a_library_change_on_disk_re_resolves_the_open_document(qt_app, qtbot):
-    from kokoro_gui.daw.models import Character
+    from kokoro_hf.daw.models import Character
 
     library = qt_app.character_library
     character = qt_app.document.characters[0]
@@ -114,7 +114,7 @@ def test_two_projects_share_a_library_character(qt_app, tmp_path):
     """The phase's "done when": a voice change in one project's Characters
     dialog reaches the other on its next open; a machine without the entry
     plays the inlined voice and shows "not found here"."""
-    from kokoro_gui.qt.characters_dialog import SCOPE_MISSING, CharactersDialog
+    from kokoro_hf.qt.characters_dialog import SCOPE_MISSING, CharactersDialog
 
     dialog = CharactersDialog(qt_app)
     library_id = dialog.promote_current()
@@ -156,8 +156,8 @@ def test_first_launch_imports_presets_and_links_exact_matches(qt_app, tmp_path):
     opened at launch links its characters that match one exactly."""
     import json
 
-    from kokoro_gui.daw.models import Character
-    import kokoro_gui.qt.settings as qt_settings
+    from kokoro_hf.daw.models import Character
+    import kokoro_hf.qt.settings as qt_settings
 
     match = Character.from_preset_dict("Alice", {"voice": "af_bella"})
     differs = Character.from_preset_dict("Bob", {"voice": "am_adam"})

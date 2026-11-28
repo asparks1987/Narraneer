@@ -5,9 +5,9 @@ import json
 
 from PySide6.QtGui import QPaintEvent, QTextCharFormat, QTextCursor
 
-from kokoro_gui.daw.dirty import build_segments_from_results, compute_expected_cache_hash
-from kokoro_gui.engine.segmenting import PAUSE, WORD
-from kokoro_gui.qt.transcript_editor import HIGHLIGHT_ALPHA, SEGMENT_ALT_ALPHA
+from kokoro_hf.daw.dirty import build_segments_from_results, compute_expected_cache_hash
+from kokoro_hf.engine.segmenting import PAUSE, WORD
+from kokoro_hf.qt.transcript_editor import HIGHLIGHT_ALPHA, SEGMENT_ALT_ALPHA
 
 SENTENCES = " ".join(f"w{i} w{i + 1} w{i + 2} w{i + 3} w{i + 4}." for i in range(1, 30, 5))  # 6 x 5 words
 
@@ -79,7 +79,7 @@ def test_show_details_turns_every_layer_on_and_enables_the_toggles(qt_app):
 
 
 def test_details_settings_persist(qt_app):
-    import kokoro_gui.qt.app as qt_app_module
+    import kokoro_hf.qt.app as qt_app_module
 
     _details(qt_app)
     qt_app.details_layer_actions["details_gaps"].setChecked(False)
@@ -185,7 +185,7 @@ def test_segment_tooltip_on_a_stale_clip_gives_an_estimate(qt_app):
 
 def _generate(qt_app, clip, durations):
     """Stores segments that match the clip's current pieces, so it's clean."""
-    from kokoro_gui.daw.dirty import predict_segment_texts, spoken_text
+    from kokoro_hf.daw.dirty import predict_segment_texts, spoken_text
 
     config = qt_app._assemble_generation_config(clip)
     text = qt_app.document.clip_text(clip)

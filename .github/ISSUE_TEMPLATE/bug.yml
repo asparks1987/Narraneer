@@ -9,8 +9,8 @@ body:
   - type: input
     id: version
     attributes:
-      label: KokoroGUI version
-      description: The tag you cloned (e.g. `4.0.0-beta.2`), "development branch", or `kokoro_gui/__init__.py`'s `APP_VERSION`.
+      label: KokoroHF version
+      description: The tag you cloned (e.g. `4.0.0-beta.2`), "development branch", or `kokoro_hf/__init__.py`'s `APP_VERSION`.
       placeholder: "4.0.0-beta.2"
     validations:
       required: true

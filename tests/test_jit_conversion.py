@@ -39,7 +39,7 @@ def test_jit_conversion_leaves_inspectable_output(engine, fake_pipeline, make_co
 
 
 def test_jit_conversion_plays_each_segment_through_runtime_playback(engine, fake_pipeline, make_config):
-    from kokoro_gui.engine import runtime
+    from kokoro_hf.engine import runtime
 
     config = make_config(filename="jitrun", time_id="1")
     asyncio.run(engine._process_jit_async("Hello world. This is JIT.", config))

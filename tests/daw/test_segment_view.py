@@ -1,9 +1,9 @@
-"""Tests for kokoro_gui/daw/segment_view.py: where a clip's segments and
+"""Tests for kokoro_hf/daw/segment_view.py: where a clip's segments and
 lexicon rewrites sit in the transcript (Options > Transcript details)."""
-from kokoro_gui.daw import segment_view
-from kokoro_gui.daw.dirty import predict_segment_texts, spoken_text
-from kokoro_gui.daw.models import Character, Document, Track
-from kokoro_gui.engine.segmenting import PARAGRAPH, SENTENCE, WORD
+from kokoro_hf.daw import segment_view
+from kokoro_hf.daw.dirty import predict_segment_texts, spoken_text
+from kokoro_hf.daw.models import Character, Document, Track
+from kokoro_hf.engine.segmenting import PARAGRAPH, SENTENCE, WORD
 
 
 def _doc(text):

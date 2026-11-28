@@ -44,16 +44,16 @@ def build(count: int, details: bool):
     import soundfile as sf
 
     import kokoro_engine
-    import kokoro_gui.qt.app as qt_app_module
+    import kokoro_hf.qt.app as qt_app_module
     from PySide6.QtWidgets import QApplication
     from tests.conftest import StubEngine
 
-    from kokoro_gui.daw.dirty import build_segments_from_results, compute_expected_cache_hash, predict_segment_texts, spoken_text
-    from kokoro_gui.daw.models import DEFAULT_HIGHLIGHT_PALETTE, Character, Track
-    from kokoro_gui.qt import settings as qt_settings
-    from kokoro_gui.qt.docks import video_dock
+    from kokoro_hf.daw.dirty import build_segments_from_results, compute_expected_cache_hash, predict_segment_texts, spoken_text
+    from kokoro_hf.daw.models import DEFAULT_HIGHLIGHT_PALETTE, Character, Track
+    from kokoro_hf.qt import settings as qt_settings
+    from kokoro_hf.qt.docks import video_dock
 
-    workdir = tempfile.mkdtemp(prefix="kokorogui_perf_")
+    workdir = tempfile.mkdtemp(prefix="kokorohf_perf_")
     os.chdir(workdir)
     qt_app_module.CONFIG_FILE = os.path.join(workdir, "config_qt.json")
     qt_app_module.PRESETS_DIR = os.path.join(workdir, "presets")
@@ -142,8 +142,8 @@ def measure(count: int, details: bool, profile: bool) -> dict:
     import io
     import pstats
 
-    from kokoro_gui.daw.undo import AssignCharacterCommand, TextEditCommand
-    from kokoro_gui.qt.transcript_editor import TranscriptGutter
+    from kokoro_hf.daw.undo import AssignCharacterCommand, TextEditCommand
+    from kokoro_hf.qt.transcript_editor import TranscriptGutter
 
     qapp, app = build(count, details)
     editor = app.editor
@@ -249,14 +249,14 @@ def main() -> None:
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
     details = "--details" in sys.argv
     profile = "--profile" in sys.argv
-    if os.environ.get("KOKOROGUI_PERF_CHILD"):
+    if os.environ.get("KOKOROHF_PERF_CHILD"):
         results = measure(int(args[0]), details, profile)
         print("RESULT " + " ".join(f"{results[c]:.1f}" for c in COLUMNS), flush=True)
         os._exit(0)
     sizes = [int(a) for a in args] or [100, 400, 1500]
     print(f"{'clips':>6} " + " ".join(f"{c:>17}" for c in COLUMNS) + "   (ms)")
     for size in sizes:
-        env = dict(os.environ, KOKOROGUI_PERF_CHILD="1")
+        env = dict(os.environ, KOKOROHF_PERF_CHILD="1")
         flags = [f for f in ("--details", "--profile") if f in sys.argv]
         proc = subprocess.run([sys.executable, "-u", os.path.abspath(__file__), str(size), *flags],
                               env=env, capture_output=True, text=True)

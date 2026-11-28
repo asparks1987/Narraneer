@@ -6,8 +6,8 @@ import json
 
 import pytest
 
-from kokoro_gui.engine import runtime
-from kokoro_gui.engine import stats as generation_stats
+from kokoro_hf.engine import runtime
+from kokoro_hf.engine import stats as generation_stats
 
 
 def test_process_chunk_task_writes_named_part_files(engine, fake_pipeline, make_config, isolated_dirs):

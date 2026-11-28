@@ -3,11 +3,11 @@ param([Parameter(Mandatory)][string] $Msi)
 
 $ErrorActionPreference = 'Stop'
 $msiPath = (Resolve-Path -LiteralPath $Msi).Path
-$installed = Join-Path $env:LOCALAPPDATA 'Programs\KokoroGUI'
+$installed = Join-Path $env:LOCALAPPDATA 'Programs\KokoroHF'
 if (Test-Path -LiteralPath $installed) {
-    throw 'Use a fresh Windows account for MSI testing. KokoroGUI is already installed here.'
+    throw 'Use a fresh Windows account for MSI testing. KokoroHF is already installed here.'
 }
-$testDir = Join-Path ([IO.Path]::GetTempPath()) ("kokorogui-msi-test-" + [guid]::NewGuid().ToString('N'))
+$testDir = Join-Path ([IO.Path]::GetTempPath()) ("kokorohf-msi-test-" + [guid]::NewGuid().ToString('N'))
 $null = New-Item -ItemType Directory -Path $testDir
 
 function Run-Msi([string] $Mode, [string] $Log) {

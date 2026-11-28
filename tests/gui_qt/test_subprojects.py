@@ -7,9 +7,9 @@ import zipfile
 import numpy as np
 import soundfile as sf
 
-from kokoro_gui.daw.dirty import build_segments_from_results
-from kokoro_gui.daw.models import PLACEHOLDER
-from kokoro_gui.qt import project as project_io
+from kokoro_hf.daw.dirty import build_segments_from_results
+from kokoro_hf.daw.models import PLACEHOLDER
+from kokoro_hf.qt import project as project_io
 
 
 def _generated_clip(qt_app, start, end):
@@ -135,7 +135,7 @@ def test_parent_with_an_embedded_child_round_trips(qt_app, tmp_path):
 
 
 def test_a_recording_moved_into_a_subproject_plays_there_after_save_and_reopen(qt_app, tmp_path):
-    from kokoro_gui.daw import imported
+    from kokoro_hf.daw import imported
     from tests.gui_qt.test_transcript_editor import HELLO, _recording
 
     qt_app.document.text = "Intro."
@@ -438,7 +438,7 @@ def test_a_child_with_stale_clips_generates_them_before_rendering(qt_app):
 
 
 def test_export_mixes_the_childs_mixdown(qt_app, tmp_path):
-    from kokoro_gui.qt.docks.export_dialog import run_export
+    from kokoro_hf.qt.docks.export_dialog import run_export
 
     _intro, _chapter, child = _book(qt_app)
     _render(qt_app, child)
@@ -614,8 +614,8 @@ def test_save_as_rebases_linked_paths(qt_app, tmp_path):
 
 
 def test_a_new_child_links_the_roots_characters_at_project_scope(qt_app):
-    from kokoro_gui.daw.library import is_project_scope_id
-    from kokoro_gui.qt.characters_dialog import SCOPE_PROJECT, CharactersDialog
+    from kokoro_hf.daw.library import is_project_scope_id
+    from kokoro_hf.qt.characters_dialog import SCOPE_PROJECT, CharactersDialog
 
     _intro, chapter, child = _book(qt_app)
     narrator = qt_app.root.document.characters[0]
@@ -636,7 +636,7 @@ def test_a_new_child_links_the_roots_characters_at_project_scope(qt_app):
 
 
 def test_the_root_edit_reaches_an_open_child(qt_app):
-    from kokoro_gui.qt.characters_dialog import CharactersDialog
+    from kokoro_hf.qt.characters_dialog import CharactersDialog
 
     _intro, _chapter, child = _book(qt_app)
     narrator = qt_app.root.document.characters[0]
@@ -646,8 +646,8 @@ def test_the_root_edit_reaches_an_open_child(qt_app):
 
 
 def test_promote_to_project_from_a_child_then_to_the_library(qt_app):
-    from kokoro_gui.daw.models import Character
-    from kokoro_gui.qt.characters_dialog import SCOPE_GLOBAL, SCOPE_LOCAL, SCOPE_PROJECT, CharactersDialog
+    from kokoro_hf.daw.models import Character
+    from kokoro_hf.qt.characters_dialog import SCOPE_GLOBAL, SCOPE_LOCAL, SCOPE_PROJECT, CharactersDialog
 
     _intro, _chapter, child = _book(qt_app)
     guest = Character.from_preset_dict("Guest", {"voice": "af_nicole"})
@@ -674,7 +674,7 @@ def test_promote_to_project_from_a_child_then_to_the_library(qt_app):
 
 
 def test_the_root_dialog_has_no_promote_to_project(qt_app):
-    from kokoro_gui.qt.characters_dialog import CharactersDialog
+    from kokoro_hf.qt.characters_dialog import CharactersDialog
 
     dialog = CharactersDialog(qt_app)
     assert dialog.promote_project_btn.isHidden()
@@ -684,7 +684,7 @@ def test_the_root_dialog_has_no_promote_to_project(qt_app):
 
 
 def test_new_from_ebook_makes_one_subproject_per_chapter(qt_app, tmp_path, monkeypatch):
-    from kokoro_gui.engine import text_extraction
+    from kokoro_hf.engine import text_extraction
 
     book = tmp_path / "novel.epub"
     book.write_bytes(b"fake")
@@ -706,7 +706,7 @@ def test_new_from_ebook_makes_one_subproject_per_chapter(qt_app, tmp_path, monke
 
 
 def test_new_from_ebook_unticked_imports_plain_text(qt_app, tmp_path, monkeypatch):
-    from kokoro_gui.engine import text_extraction
+    from kokoro_hf.engine import text_extraction
 
     book = tmp_path / "novel.epub"
     book.write_bytes(b"fake")
@@ -718,7 +718,7 @@ def test_new_from_ebook_unticked_imports_plain_text(qt_app, tmp_path, monkeypatc
 
 
 def test_welcome_dialog_offers_one_subproject_per_chapter(qt_app, tmp_path, monkeypatch):
-    from kokoro_gui.engine import text_extraction
+    from kokoro_hf.engine import text_extraction
 
     book = tmp_path / "novel.epub"
     book.write_bytes(b"fake")
@@ -776,7 +776,7 @@ def test_sweep_deletes_an_orphaned_child_dir(qt_app, tmp_path):
 
 
 def test_a_closed_childs_current_mixdown_keeps_it_clean_after_relaunch(qt_app, tmp_path):
-    import kokoro_gui.qt.app as qt_app_module
+    import kokoro_hf.qt.app as qt_app_module
 
     _intro, _chapter, child = _book(qt_app)
     qt_app.save_project_as(str(tmp_path / "book"))
@@ -835,8 +835,8 @@ def test_copy_imported_audio_only_copies_files_from_the_parents_imported_folder(
     checked on load; New Subproject copies only what sits under the parent
     dir's `audio/imported/`, so a crafted path can't pull any other file
     into the child."""
-    from kokoro_gui.daw.models import Clip, Document, Run
-    from kokoro_gui.qt.subprojects import _copy_imported_audio
+    from kokoro_hf.daw.models import Clip, Document, Run
+    from kokoro_hf.qt.subprojects import _copy_imported_audio
 
     parent_dir, _parent_id = project_io.create_project_dir()
     child_dir, _child_id = project_io.create_project_dir()

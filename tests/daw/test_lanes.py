@@ -1,8 +1,8 @@
-"""Tests for kokoro_gui/daw/lanes.py: the unified track layout's lane rule
+"""Tests for kokoro_hf/daw/lanes.py: the unified track layout's lane rule
 and relaning (grill PR4)."""
-from kokoro_gui.daw.lanes import assign_lanes, lane_numbers, lane_tracks, plan_relane
-from kokoro_gui.daw.models import Character, Clip, Document, Run, Track
-from kokoro_gui.daw.undo import AssignCharacterCommand, RelaneCommand, SetFieldCommand
+from kokoro_hf.daw.lanes import assign_lanes, lane_numbers, lane_tracks, plan_relane
+from kokoro_hf.daw.models import Character, Clip, Document, Run, Track
+from kokoro_hf.daw.undo import AssignCharacterCommand, RelaneCommand, SetFieldCommand
 
 
 def _conversation(speakers, **settings):
@@ -144,7 +144,7 @@ def test_track_layout_is_normalised():
 
 
 def test_an_imported_recording_and_a_pasted_timed_span_get_lanes_in_unified_mode():
-    from kokoro_gui.daw.undo import ApplyWordsCommand, ImportRecordingCommand
+    from kokoro_hf.daw.undo import ApplyWordsCommand, ImportRecordingCommand
 
     source = "a" * 16
     sources = {source: {"path": "/p/audio/imported/a.wav", "sample_rate": 24000, "duration_s": 60.0}}

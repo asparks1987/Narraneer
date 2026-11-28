@@ -1,7 +1,7 @@
 """Tests for the seconds-axis undo commands (UI9) and the named FX
-override (UI shell pass) in kokoro_gui/daw/undo.py."""
-from kokoro_gui.daw.models import Character, Clip, Document, Run, Track
-from kokoro_gui.daw.undo import MoveClipBeforeCommand, SetClipFxCommand, SetClipTimestampCommand
+override (UI shell pass) in kokoro_hf/daw/undo.py."""
+from kokoro_hf.daw.models import Character, Clip, Document, Run, Track
+from kokoro_hf.daw.undo import MoveClipBeforeCommand, SetClipFxCommand, SetClipTimestampCommand
 
 
 def _doc():
@@ -82,7 +82,7 @@ def test_set_clip_fx_records_and_clears_the_preset_name():
 
 
 def test_ripple_command_shifts_timestamps_and_undo_restores_them():
-    from kokoro_gui.daw.undo import RippleCommand
+    from kokoro_hf.daw.undo import RippleCommand
 
     doc, a, b, c = _doc()
     b.timeline_timestamp = 3.0
@@ -98,7 +98,7 @@ def test_ripple_command_shifts_timestamps_and_undo_restores_them():
 
 
 def test_clip_pinned_round_trips():
-    from kokoro_gui.daw.serialization import document_from_dict, document_to_dict
+    from kokoro_hf.daw.serialization import document_from_dict, document_to_dict
 
     doc, a, _b, _c = _doc()
     a.pinned = True

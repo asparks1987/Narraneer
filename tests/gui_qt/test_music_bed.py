@@ -11,8 +11,8 @@ from PySide6.QtCore import QPointF, Qt
 from PySide6.QtGui import QPaintEvent
 from PySide6.QtWidgets import QFileDialog
 
-from kokoro_gui.daw.models import PLACEHOLDER
-from kokoro_gui.qt.timeline_view import ClipBlockItem
+from kokoro_hf.daw.models import PLACEHOLDER
+from kokoro_hf.qt.timeline_view import ClipBlockItem
 
 RATE = 24000
 

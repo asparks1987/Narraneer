@@ -1,4 +1,4 @@
-# KokoroGUI
+# KokoroHF
 
 [![Tests](https://github.com/asparks1987/KokoroHF/actions/workflows/tests.yml/badge.svg)](https://github.com/asparks1987/KokoroHF/actions/workflows/tests.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
@@ -11,10 +11,10 @@ with Audio8 voice cloning built in as a second engine. KokoroHF is a distributio
 [CoffeeMethod’s KokoroGUI](https://github.com/CoffeeMethod/KokoroGUI) with a Windows installer
 and optional private Hugging Face rendering.
 
-[Windows beta and checksum](https://github.com/asparks1987/KokoroHF/releases/tag/v4.0.1)
+[Windows beta and checksum](https://github.com/asparks1987/KokoroHF/releases/tag/v4.0.2)
 · [Installation and audiobook guide](https://asparks1987.github.io/KokoroHF/install.html)
 
-<img width="1600" height="1000" alt="KokoroGUI 4.0: transcript and settings tabs over a seconds-axis timeline and transport, dark theme" src="docs/assets/shell_dark.png" />
+<img width="1600" height="1000" alt="KokoroHF 4.0: transcript and settings tabs over a seconds-axis timeline and transport, dark theme" src="docs/assets/shell_dark.png" />
 
 *(demo sounds better in `.wav` but GitHub doesn't support that so it's kinda bad)*
 
@@ -79,8 +79,9 @@ desktop runtime, and **Finish** opens setup for an optional private Hugging
 Face Gradio ZeroGPU Space. You can choose **Skip for now** or return via
 **Options → Hugging Face Space**.
 
-Windows app data is stored under `%LOCALAPPDATA%\KokoroGUI`. The installer places
-program files separately under `%LOCALAPPDATA%\Programs\KokoroGUI`.
+New installations store app data under `%LOCALAPPDATA%\KokoroHF`. Upgrades
+from 4.0.1 pick up the existing profile, saved credentials, and renderer. The
+installer places program files under `%LOCALAPPDATA%\Programs\KokoroHF`.
 
 ## Install from source
 
@@ -115,7 +116,7 @@ Use Windows x64, PowerShell 7.2+, the .NET SDK and the Visual Studio C++ Build
 Tools with the x64 redistributable files. From the repository root run:
 
 ```powershell
-.\build-msi.ps1 -Version 4.0.1
+.\build-msi.ps1 -Version 4.0.2
 ```
 
 The installer and checksum appear in `dist\installer`. The script downloads
@@ -125,7 +126,7 @@ and uninstall, run `scripts\test-msi.ps1` on a clean Windows account. Pass
 `-SigningThumbprint` when you have an Authenticode certificate and SignTool.
 
 To publish a beta from the fork, enable Actions and set the Pages source to
-GitHub Actions. Push the reviewed source to `main` and tag it `v4.0.1`. The
+GitHub Actions. Push the reviewed source to `main` and tag it `v4.0.2`. The
 release workflow publishes only after the MSI smoke test passes. Pages
 checks the MSI and checksum links before deploying.
 

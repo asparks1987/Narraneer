@@ -1,10 +1,10 @@
 """Tests for per-clip FX (item 5, "Per-clip FX button"): choosing an FX
 preset (or "Clear FX") from a timeline clip block's FX menu
-(kokoro_gui/qt/timeline_view.py) via kokoro_gui/qt/docks/timeline_dock.py's
-`on_fx_preset_requested`, and `_assemble_clip_config`'s (kokoro_gui/qt/app.py)
+(kokoro_hf/qt/timeline_view.py) via kokoro_hf/qt/docks/timeline_dock.py's
+`on_fx_preset_requested`, and `_assemble_clip_config`'s (kokoro_hf/qt/app.py)
 "clip-level FX always wins" merge - mirrors test_timeline_clip_generate.py's
 conventions (qt_app fixture, StubEngine's mocked engine calls)."""
-from kokoro_gui.daw.undo import SetClipFxCommand
+from kokoro_hf.daw.undo import SetClipFxCommand
 
 
 def _make_clip(qt_app, start=0, end=5, text="hello world"):

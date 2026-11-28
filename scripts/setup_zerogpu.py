@@ -10,6 +10,8 @@ import requests
 from huggingface_hub import CommitOperationAdd, HfApi, get_token, login
 from huggingface_hub.errors import RepositoryNotFoundError
 
+from kokoro_hf.engines.hf_setup import LEGACY_SPACE_NAME, SPACE_NAME, _validated_name
+
 ROOT = Path(__file__).resolve().parents[1]
 FILES = ["app.py", "audio8_worker.py", "README.md", "requirements.txt", "packages.txt"]
 
@@ -25,12 +27,12 @@ def retry_connection(action):
             time.sleep(min(2 ** attempt, 4))
 
 
-def smoke_test():
+def smoke_test(repo=None):
     import soundfile as sf
-    from kokoro_gui.engines.audio8_hf import Audio8SpaceRun
+    from kokoro_hf.engines.audio8_hf import Audio8SpaceRun
 
     reference_text = "The remote renderer is ready. This synthetic recording checks voice cloning and pacing."
-    with Audio8SpaceRun(threading.Event(), batch_size=2) as run:
+    with Audio8SpaceRun(threading.Event(), batch_size=2, repo=repo) as run:
         run._connect()
         wav, words = run._call("/render", reference_text, "af_heart", 1)
         sample = sf.info(wav)
@@ -50,13 +52,14 @@ def main():
     parser.add_argument("--check", action="store_true", help="Verify the existing Space without uploading.")
     parser.add_argument("--existing", action="store_true", help="Update the existing Space only.")
     parser.add_argument("--smoke", action="store_true", help="Test the published worker without uploading.")
+    parser.add_argument("--space", help="Space name within your Hugging Face account.")
     args = parser.parse_args()
-    if args.smoke:
+    if args.smoke and not args.space:
         smoke_test()
         return
     api = HfApi()
     if not get_token():
-        if args.existing or args.check:
+        if args.existing or args.check or args.smoke:
             raise SystemExit("Sign in with hf auth login using a token with write access to your renderer.")
         token = getpass("Paste your Hugging Face write token here (hidden): ").strip()
         if not token:
@@ -68,15 +71,29 @@ def main():
         response.raise_for_status()
         return response.json()["name"]
 
-    repo = f"{retry_connection(identity)}/kokorogui-render"
+    owner = retry_connection(identity)
+    repo = f"{owner}/{_validated_name(args.space) if args.space else SPACE_NAME}"
+    if args.smoke:
+        smoke_test(repo)
+        return
     try:
         info = retry_connection(lambda: api.space_info(repo, timeout=12))
     except RepositoryNotFoundError:
-        if args.existing or args.check:
-            raise RuntimeError(f"Cannot find {repo} using this login. Verify the Space and token permissions.") from None
-        api.create_repo(repo, repo_type="space", private=True, space_sdk="gradio",
-                        space_hardware="zero-a10g")
-        info = retry_connection(lambda: api.space_info(repo, timeout=12))
+        info = None
+        if not args.space:
+            previous = f"{owner}/{LEGACY_SPACE_NAME}"
+            try:
+                info = retry_connection(lambda: api.space_info(previous, timeout=12))
+            except RepositoryNotFoundError:
+                pass
+            else:
+                repo = previous
+        if info is None:
+            if args.existing or args.check:
+                raise RuntimeError(f"Cannot find {repo} using this login. Verify the Space and token permissions.") from None
+            api.create_repo(repo, repo_type="space", private=True, space_sdk="gradio",
+                            space_hardware="zero-a10g")
+            info = retry_connection(lambda: api.space_info(repo, timeout=12))
     runtime = info.runtime or retry_connection(lambda: api.get_space_runtime(repo))
     if (not info.private or info.sdk != "gradio"
             or (runtime.requested_hardware or runtime.hardware) != "zero-a10g"):
@@ -91,7 +108,7 @@ def main():
     commit = api.create_commit(
         repo_id=repo, repo_type="space", parent_commit=info.sha,
         operations=[CommitOperationAdd(path_in_repo=name, path_or_fileobj=worker_dir / name) for name in FILES],
-        commit_message="Add Audio8 voice cloning to the KokoroGUI renderer",
+        commit_message="Add Audio8 voice cloning to the KokoroHF renderer",
     )
     print(f"Published worker revision {commit.oid}.", flush=True)
     print(f"https://huggingface.co/spaces/{repo}", flush=True)
@@ -109,7 +126,7 @@ def main():
         time.sleep(10)
     else:
         raise RuntimeError("Space is still starting. Check the Space logs at the URL above.")
-    smoke_test()
+    smoke_test(repo)
 
 
 if __name__ == "__main__":

@@ -3,7 +3,7 @@
 mixing) and the pipeline getter tests patch.
 
 The shared storage dirs, `playback` and `AsyncLoopThread` live in
-`kokoro_gui/engine/runtime.py`, so the other backends import without the
+`kokoro_hf/engine/runtime.py`, so the other backends import without the
 `kokoro` package. The old names still resolve here (module `__getattr__`),
 read from `runtime` at call time; patch them there.
 """
@@ -13,13 +13,13 @@ from kokoro import KPipeline
 
 import numpy as np
 
-from kokoro_gui.engine import runtime
-from kokoro_gui.engine.caching import to_numpy
-from kokoro_gui.engine.runner import EngineRunner, ModelBase
-from kokoro_gui.engine.runtime import AsyncLoopThread  # noqa: F401 - old import path
-from kokoro_gui.engine.voices import VoiceMixingMixin
-from kokoro_gui.engine.wordtiming import words_from_tokens
-from kokoro_gui.engines.base import Synthesis
+from kokoro_hf.engine import runtime
+from kokoro_hf.engine.caching import to_numpy
+from kokoro_hf.engine.runner import EngineRunner, ModelBase
+from kokoro_hf.engine.runtime import AsyncLoopThread  # noqa: F401 - old import path
+from kokoro_hf.engine.voices import VoiceMixingMixin
+from kokoro_hf.engine.wordtiming import words_from_tokens
+from kokoro_hf.engines.base import Synthesis
 
 _RUNTIME_NAMES = ("CUSTOM_VOICES_DIR", "CACHE_DIR", "STATS_FILE", "playback")
 

@@ -48,7 +48,7 @@ def _flush_deferred_deletes(qapp):
 @pytest.fixture
 def qt_app(tmp_path, monkeypatch, qtbot):
     import kokoro_engine
-    import kokoro_gui.qt.app as qt_app_module
+    import kokoro_hf.qt.app as qt_app_module
     from PySide6.QtWidgets import QFileDialog, QInputDialog, QMessageBox
 
     monkeypatch.chdir(tmp_path)
@@ -59,7 +59,7 @@ def qt_app(tmp_path, monkeypatch, qtbot):
     # The Kokoro adapter builds `kokoro_engine.KokoroEngine()` (read at call
     # time) when the app makes the engine resident.
     monkeypatch.setattr(kokoro_engine, "KokoroEngine", StubEngine)
-    from kokoro_gui.daw import library as library_module
+    from kokoro_hf.daw import library as library_module
     monkeypatch.setattr(library_module, "LIBRARY_DIR", str(tmp_path / "characters"))
     (tmp_path / "custom_voices").mkdir(exist_ok=True)
 
@@ -83,11 +83,11 @@ def qt_app(tmp_path, monkeypatch, qtbot):
     monkeypatch.setattr(qt_app_module.QtTTSApp, "_ask_close_choice", lambda self: "discard")
     # The Whisper first-use download prompt (grill PR5) answers Yes; the
     # transcribe call itself is always mocked, so nothing downloads.
-    from kokoro_gui.qt import asr_prompt
+    from kokoro_hf.qt import asr_prompt
     monkeypatch.setattr(asr_prompt, "ask_whisper_download", lambda *a, **k: asr_prompt.PROCEED)
     # Word alignment after a generate (phase 2, C1) would otherwise load
     # Whisper for real; a test about alignment patches in its own words.
-    from kokoro_gui.engine import asr
+    from kokoro_hf.engine import asr
     monkeypatch.setattr(asr, "transcribe_wav_words", lambda *a, **k: [])
 
     app = qt_app_module.QtTTSApp()
@@ -95,7 +95,7 @@ def qt_app(tmp_path, monkeypatch, qtbot):
     # FX presets and text extraction are module functions the GUI calls
     # directly; the stub engine's mocks stand in for them, looked up at call
     # time so a test that replaces `qt_app.engine.load_fx_preset` wins.
-    from kokoro_gui.engine import presets as presets_module, text_extraction
+    from kokoro_hf.engine import presets as presets_module, text_extraction
     stub = app.engine
     monkeypatch.setattr(presets_module, "load_fx_preset", lambda *a, **k: stub.load_fx_preset(*a, **k))
     monkeypatch.setattr(text_extraction, "extract_text_from_file",
@@ -107,13 +107,13 @@ def qt_app(tmp_path, monkeypatch, qtbot):
 
 @pytest.fixture
 def make_tagged_document():
-    """Factory for a `kokoro_gui.daw.models.Document` whose clips are placed
+    """Factory for a `kokoro_hf.daw.models.Document` whose clips are placed
     at specific text offsets - a test-only convenience, since `Document`
     itself has no offsets to set directly any more
     (Claude/PLAN_text_editor_redesign.md's run-list rework). Pass
     `tagged_ranges` as `[(start, end, clip), ...]`; everything else forwards
     straight to `Document(...)`."""
-    from kokoro_gui.daw.models import Document, Run
+    from kokoro_hf.daw.models import Document, Run
 
     def _make(text: str, tagged_ranges=(), **kwargs):
         runs = []

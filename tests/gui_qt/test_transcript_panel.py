@@ -7,11 +7,11 @@ import os
 
 from PySide6.QtGui import QPaintEvent, QTextCharFormat, QTextCursor
 
-from kokoro_gui.daw.dirty import build_segments_from_results, compute_expected_cache_hash
-from kokoro_gui.daw.models import Character
+from kokoro_hf.daw.dirty import build_segments_from_results, compute_expected_cache_hash
+from kokoro_hf.daw.models import Character
 
-import kokoro_gui.qt.app  # noqa: F401 - app.py must load before any docks module (circular import)
-from kokoro_gui.qt.docks.transcript_dock import FX_EDIT_LABEL, FX_NONE_LABEL  # noqa: E402
+import kokoro_hf.qt.app  # noqa: F401 - app.py must load before any docks module (circular import)
+from kokoro_hf.qt.docks.transcript_dock import FX_EDIT_LABEL, FX_NONE_LABEL  # noqa: E402
 
 
 def _type(editor, text):
@@ -45,7 +45,7 @@ def _mark_generated(qt_app, clip, path="x.wav"):
 
 
 def _write_fx_preset(qt_app, name):
-    import kokoro_gui.qt.app as qt_app_module
+    import kokoro_hf.qt.app as qt_app_module
 
     os.makedirs(qt_app_module.FX_PRESETS_DIR, exist_ok=True)
     with open(os.path.join(qt_app_module.FX_PRESETS_DIR, f"{name}.json"), "w", encoding="utf-8") as f:

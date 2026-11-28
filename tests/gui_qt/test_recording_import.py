@@ -12,13 +12,13 @@ import pytest
 import soundfile as sf
 from PySide6.QtWidgets import QFileDialog
 
-from kokoro_gui.daw import imported
-from kokoro_gui.daw.models import Character
-from kokoro_gui.engine import asr
-from kokoro_gui.engines import audio8_tts  # noqa: F401 - registers the cloning engine
-from kokoro_gui.qt import recording_import
-from kokoro_gui.qt.recording_import import CAPTIONS, RECORDING, UNKNOWN_SPEAKER, WHISPER, ImportAudioDialog
-from kokoro_gui.qt.speaker_mapping_dialog import NARRATOR, NEW_CHARACTER
+from kokoro_hf.daw import imported
+from kokoro_hf.daw.models import Character
+from kokoro_hf.engine import asr
+from kokoro_hf.engines import audio8_tts  # noqa: F401 - registers the cloning engine
+from kokoro_hf.qt import recording_import
+from kokoro_hf.qt.recording_import import CAPTIONS, RECORDING, UNKNOWN_SPEAKER, WHISPER, ImportAudioDialog
+from kokoro_hf.qt.speaker_mapping_dialog import NARRATOR, NEW_CHARACTER
 
 RATE = 16000
 HEARD = [("Hello", 0.2, 0.5), ("there.", 0.6, 1.0), ("How", 1.1, 1.3), ("are", 1.3, 1.5), ("you?", 1.5, 1.9),

@@ -1,9 +1,9 @@
-"""Tests for kokoro_gui/qt/selection.py's SelectionModel - pure state-machine
+"""Tests for kokoro_hf/qt/selection.py's SelectionModel - pure state-machine
 tests, no qt_app fixture needed (lives under tests/gui_qt/ to inherit that
 directory's conftest.py's PySide6 import-guard/offscreen-platform setup)."""
 import pytest
 
-from kokoro_gui.qt.selection import SelectionModel
+from kokoro_hf.qt.selection import SelectionModel
 
 
 def _count_calls(model):

@@ -1,4 +1,4 @@
-"""Path guards in kokoro_gui/qt/project.py: a crafted `document.json` can
+"""Path guards in kokoro_hf/qt/project.py: a crafted `document.json` can
 only name audio under the project dir's `audio/` (segments) or
 `audio/imported/` (source track, recording sources, music beds), never the
 dir's own bookkeeping (`session.json`, `lock`, `document.json`)."""
@@ -10,10 +10,10 @@ import numpy as np
 import pytest
 import soundfile as sf
 
-from kokoro_gui.daw import serialization
-from kokoro_gui.daw.models import Character, Clip, Document, Run, Segment
-from kokoro_gui.daw.undo import ImportBedCommand
-from kokoro_gui.qt import project as project_io
+from kokoro_hf.daw import serialization
+from kokoro_hf.daw.models import Character, Clip, Document, Run, Segment
+from kokoro_hf.daw.undo import ImportBedCommand
+from kokoro_hf.qt import project as project_io
 
 _PRIVATE_NAMES = ["session.json", "lock", "document.json"]
 

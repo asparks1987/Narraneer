@@ -135,7 +135,7 @@ def test_missing_impulse_response_is_a_logged_no_op(engine, tmp_path, caplog):
     audio = _sine(amp=0.5)
     config = {"convolution_ir": "NotThere", "convolution_mix": 1.0, "project_dir": str(tmp_path)}
 
-    with caplog.at_level("WARNING", logger="kokoro_gui.engine.audio_fx"):
+    with caplog.at_level("WARNING", logger="kokoro_hf.engine.audio_fx"):
         out = engine.process_audio(audio.copy(), 24000, config)
 
     assert np.array_equal(out, audio)
@@ -149,7 +149,7 @@ def test_unreadable_impulse_response_is_a_logged_no_op(engine, tmp_path, caplog)
     bad.write_bytes(b"not a wav")
     audio = _sine(amp=0.5)
 
-    with caplog.at_level("WARNING", logger="kokoro_gui.engine.audio_fx"):
+    with caplog.at_level("WARNING", logger="kokoro_hf.engine.audio_fx"):
         out = engine.process_audio(audio.copy(), 24000, {
             "convolution_ir": "Broken", "convolution_mix": 1.0, "project_dir": str(project_dir),
         })
@@ -173,7 +173,7 @@ def _counting_reads(monkeypatch):
 
 
 def test_an_impulse_response_over_the_length_cap_is_skipped_unread(engine, tmp_path, caplog, monkeypatch):
-    from kokoro_gui.engine import audio_fx
+    from kokoro_hf.engine import audio_fx
 
     project_dir = tmp_path / "project"
     rate = 1000
@@ -183,7 +183,7 @@ def test_an_impulse_response_over_the_length_cap_is_skipped_unread(engine, tmp_p
     reads = _counting_reads(monkeypatch)
     audio = _sine(amp=0.5)
 
-    with caplog.at_level("WARNING", logger="kokoro_gui.engine.audio_fx"):
+    with caplog.at_level("WARNING", logger="kokoro_hf.engine.audio_fx"):
         out = engine.process_audio(audio.copy(), 24000, {
             "convolution_ir": "Cathedral", "convolution_mix": 1.0, "project_dir": str(project_dir),
         })

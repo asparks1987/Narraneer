@@ -4,7 +4,7 @@ DAW-for-text remaining-work roadmap): `QtTTSApp.on_generate_clicked`
 dispatching to `TimelineDock.generate_dirty_clips_requested`, and that
 dock's handling of a resolved `KokoroEngine.generate_dirty_clips` future.
 Mirrors tests/gui_qt/test_timeline_clip_generate.py's conventions."""
-from kokoro_gui.daw.dirty import build_segments_from_results, compute_expected_cache_hash
+from kokoro_hf.daw.dirty import build_segments_from_results, compute_expected_cache_hash
 
 
 def _make_clip(qt_app, start=0, end=5, text="hello world"):

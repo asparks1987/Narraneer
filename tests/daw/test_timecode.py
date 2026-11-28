@@ -1,7 +1,7 @@
-"""Tests for kokoro_gui/daw/timecode.py (phase 2, A4)."""
+"""Tests for kokoro_hf/daw/timecode.py (phase 2, A4)."""
 import pytest
 
-from kokoro_gui.daw.timecode import (
+from kokoro_hf.daw.timecode import (
     format_position, frames_to_tc, seconds_to_tc, tc_to_frames, tc_to_seconds, timecode_settings,
 )
 

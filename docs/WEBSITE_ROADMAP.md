@@ -17,8 +17,8 @@ filename stayed), `docs/settings.html` is every field in every panel, and `docs/
 the `.tbaw` spec.
 
 The look is "script meets timeline", decided with the maintainer on 2026-09-25: the brand is
-KokoroGUI with "a text-based audio workflow" as the tagline. Colors are the app's own dark and
-light palettes from `kokoro_gui/qt/theme.py` and the eight character colors from
+KokoroHF with "a text-based audio workflow" as the tagline. Colors are the app's own dark and
+light palettes from `kokoro_hf/qt/theme.py` and the eight character colors from
 `DEFAULT_HIGHLIGHT_PALETTE` (`--c1` to `--c8`). Newsreader sets transcript text and headings,
 Geist the interface, Geist Mono the gutter labels and timecode. The shared components in
 `docs/assets/site.css` are `.script` (a transcript with a speaker gutter), `.run` (a
@@ -61,13 +61,13 @@ Revisit once one of the phases below actually needs a build step.
 Low effort, no new infrastructure:
 
 - **A real social image.** Every page carries `og:*` tags with absolute URLs under
-  `https://coffeemethod.github.io/KokoroGUI/`, but `og:image` is `assets/shell_dark.png`
+  `https://asparks1987.github.io/KokoroHF/`, but `og:image` is `assets/shell_dark.png`
   (1600×1000). Make a dedicated 1200×630 image and point the tags at it.
 - **Search setup outside the repo.** Each page has a canonical URL and JSON-LD
   (`SoftwareApplication`, `WebSite` and `FAQPage` on the index, `BreadcrumbList` elsewhere), and
   `docs/sitemap.xml` lists the five pages; update its `lastmod` when a page changes. Still to do
   by hand: verify the site in Google Search Console and Bing Webmaster Tools and submit the
-  sitemap there (a `robots.txt` under `/KokoroGUI/` is never read, only one at the domain root),
+  sitemap there (a `robots.txt` under `/KokoroHF/` is never read, only one at the domain root),
   and set the repo's About homepage to the site and its topics to `kokoro`, `kokoro-tts`,
   `text-to-speech`, `tts`, `audio-editor`, `voice-cloning`, `audiobook`, `dubbing`. The FAQ's
   JSON-LD repeats the visible answers; keep the two in step.

@@ -2,11 +2,11 @@
 import json
 import os
 
-from kokoro_gui.qt import settings as qt_settings
+from kokoro_hf.qt import settings as qt_settings
 
 
 def test_save_settings_writes_config_qt_json(qt_app):
-    import kokoro_gui.qt.app as qt_app_module
+    import kokoro_hf.qt.app as qt_app_module
     qt_app.settings_dock.volume_spin.setValue(1.7)
     qt_app.save_settings()
 
@@ -19,7 +19,7 @@ def test_save_settings_writes_config_qt_json(qt_app):
 def test_export_settings_persist_in_the_project_file(qt_app, tmp_path):
     import os
 
-    from kokoro_gui.qt import project as project_io
+    from kokoro_hf.qt import project as project_io
 
     qt_app.project_settings["export"] = {"filename": "my_output", "format": "flac"}
     qt_app.save_settings()
@@ -36,7 +36,7 @@ def test_export_settings_persist_in_the_project_file(qt_app, tmp_path):
 
 
 def test_save_settings_persists_fx_state(qt_app):
-    import kokoro_gui.qt.app as qt_app_module
+    import kokoro_hf.qt.app as qt_app_module
     qt_app.fx_dock._value_widgets["gain_db"].setValue(6.5)
     qt_app.save_settings()
 
@@ -67,7 +67,7 @@ def test_schedule_save_debounces(qt_app, qtbot):
 def test_load_settings_defaults_when_no_file(tmp_path):
     cfg = str(tmp_path / "does_not_exist.json")
     settings = qt_settings.load_settings(cfg)
-    from kokoro_gui.qt import spec
+    from kokoro_hf.qt import spec
     assert settings == spec.SETTINGS_DEFAULTS
 
 
@@ -109,7 +109,7 @@ def test_migration_keeps_a_value_an_engine_already_has():
 
 
 def test_an_old_config_opens_with_its_language_on_kokoro(tmp_path, monkeypatch, qtbot):
-    import kokoro_gui.qt.app as qt_app_module
+    import kokoro_hf.qt.app as qt_app_module
 
     config = tmp_path / "config_qt.json"
     config.write_text(json.dumps({"lang_code": "b", "num_threads": 2}), encoding="utf-8")
@@ -122,7 +122,7 @@ def test_an_old_config_opens_with_its_language_on_kokoro(tmp_path, monkeypatch, 
 
 
 def test_a_per_engine_edit_lands_in_that_engines_bucket(qt_app):
-    import kokoro_gui.qt.app as qt_app_module
+    import kokoro_hf.qt.app as qt_app_module
 
     window = qt_app.open_settings_window("Performance")
     window.engine_forms["kokoro"].widget_for("num_threads").setValue(4)

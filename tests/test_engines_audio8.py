@@ -1,4 +1,4 @@
-"""Tests for the Audio8 TTS engine backend (kokoro_gui/engines/audio8_tts.py) -
+"""Tests for the Audio8 TTS engine backend (kokoro_hf/engines/audio8_tts.py) -
 a real, non-Kokoro second backend built on the same TTSEngineBackend contract
 `tests/test_engine_backend.py` covers for Kokoro/Dummy.
 
@@ -18,11 +18,11 @@ import pytest
 import soundfile as sf
 
 import kokoro_engine
-from kokoro_gui.engines import audio8_tts, registry
-from kokoro_gui.engines.audio8_tts import (
+from kokoro_hf.engines import audio8_tts, registry
+from kokoro_hf.engines.audio8_tts import (
     Audio8BackendAdapter, Audio8Engine, Audio8ReferenceStore,
 )
-from kokoro_gui.engines.base import ConfigField, EngineCapabilities, VoiceInfo
+from kokoro_hf.engines.base import ConfigField, EngineCapabilities, VoiceInfo
 from tests.conftest import strip_ansi
 
 
@@ -107,7 +107,7 @@ def test_importing_module_does_not_load_the_model():
     `kokoro` package, so the meaningful guarantee is "no model load", not
     "no transformers import" - see this module's docstring.)"""
     code = (
-        "import kokoro_engine, kokoro_gui.engines.audio8_tts as a8; "
+        "import kokoro_engine, kokoro_hf.engines.audio8_tts as a8; "
         "print(a8._model is None and a8._processor is None)"
     )
     result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,

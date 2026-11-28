@@ -68,7 +68,7 @@ def add_audio8_endpoints():
         modeling.sdpa_kernel = _decode_attention
 
     with gr.Tab("Audio8 voice cloning"):
-        gr.Markdown("Voice-clone rendering for KokoroGUI. Use the API from the desktop editor.")
+        gr.Markdown("Voice-clone rendering for KokoroHF. Use the API from the desktop editor.")
         reference = gr.File(label="Reference WAV", file_types=[".wav"], visible=False)
         transcript = gr.Textbox(label="Reference transcript", visible=False)
         texts = gr.JSON(label="Ordered segment texts", visible=False)

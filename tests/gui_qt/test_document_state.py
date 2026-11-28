@@ -1,13 +1,13 @@
-"""Tests for kokoro_gui/qt/document_state.py's load-or-create logic. Plain
+"""Tests for kokoro_hf/qt/document_state.py's load-or-create logic. Plain
 tmp_path/monkeypatch - no need for the full qt_app fixture since this module
 has no Qt imports."""
 import json
 
-from kokoro_gui.daw.library import CharacterLibrary
-from kokoro_gui.daw.serialization import save_document
-from kokoro_gui.daw.migration import DEFAULT_CHARACTER_NAME, import_presets_to_library
-from kokoro_gui.daw.models import Character, Document
-from kokoro_gui.qt.document_state import load_or_create_document
+from kokoro_hf.daw.library import CharacterLibrary
+from kokoro_hf.daw.serialization import save_document
+from kokoro_hf.daw.migration import DEFAULT_CHARACTER_NAME, import_presets_to_library
+from kokoro_hf.daw.models import Character, Document
+from kokoro_hf.qt.document_state import load_or_create_document
 
 
 def test_migrates_when_no_document_file_exists(tmp_path):

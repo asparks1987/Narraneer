@@ -1,5 +1,5 @@
-"""Tests for kokoro_gui/qt/transcript_editor.py's TranscriptEditor - a
-`QTextEdit` synced to a `kokoro_gui.daw.models.Document`'s run list
+"""Tests for kokoro_hf/qt/transcript_editor.py's TranscriptEditor - a
+`QTextEdit` synced to a `kokoro_hf.daw.models.Document`'s run list
 (Claude/PLAN_text_editor_redesign.md). `ClipHighlighter` replaces the
 retired `CharacterFxHighlighter`'s two-pass reconciliation with a single
 pass over `app.document.runs`, triggered via `TranscriptEditor.rehighlight()`."""
@@ -7,7 +7,7 @@ import pytest
 from PySide6.QtCore import QMimeData, Qt
 from PySide6.QtGui import QFocusEvent, QTextCursor
 
-from kokoro_gui.daw.models import Character
+from kokoro_hf.daw.models import Character
 
 
 def _editor(qt_app):
@@ -246,7 +246,7 @@ def _mime_with_character(text, character_id):
     mime = QMimeData()
     mime.setText(text)
     mime.setData(
-        "application/x-kokorogui-character-id",
+        "application/x-kokorohf-character-id",
         character_id.encode("utf-8"),
     )
     return mime
@@ -312,7 +312,7 @@ def test_playing_word_is_a_second_extra_selection(qt_app):
 
 
 def test_word_at_maps_the_playhead_through_the_lexicon(qt_app):
-    from kokoro_gui.daw.models import Segment
+    from kokoro_hf.daw.models import Segment
 
     qt_app.document.text = "Dr Who arrives."
     clip = qt_app.document.assign_character_to_range(0, 15, qt_app.document.characters[0].id)
@@ -328,7 +328,7 @@ def test_word_at_maps_the_playhead_through_the_lexicon(qt_app):
 def test_ctrl_click_seeks_to_the_word(qt_app, qtbot):
     from PySide6.QtCore import Qt
 
-    from kokoro_gui.daw.models import Segment
+    from kokoro_hf.daw.models import Segment
 
     qt_app.document.text = "hello brave world"
     clip = qt_app.document.assign_character_to_range(0, 17, qt_app.document.characters[0].id)
@@ -370,9 +370,9 @@ def _recording(qt_app, tmp_path, rows, name="talk.wav"):
     import numpy as np
     import soundfile as sf
 
-    from kokoro_gui.daw import imported
-    from kokoro_gui.daw.undo import ImportRecordingCommand
-    from kokoro_gui.qt import project as project_io
+    from kokoro_hf.daw import imported
+    from kokoro_hf.daw.undo import ImportRecordingCommand
+    from kokoro_hf.qt import project as project_io
 
     path = str(tmp_path / name)
     sf.write(path, np.linspace(-0.2, 0.2, RATE * 10).astype(np.float32), RATE)
@@ -422,7 +422,7 @@ def _format_at(editor, position):
 
 
 def _word_times(document, start):
-    from kokoro_gui.daw import imported
+    from kokoro_hf.daw import imported
 
     for clip in document.clips:
         for w_start, _w_end, _source, start_s, end_s in imported.clip_words(document, clip):
@@ -434,7 +434,7 @@ def _word_times(document, start):
 def _words_mime(text, words, sources):
     import json
 
-    from kokoro_gui.daw import imported
+    from kokoro_hf.daw import imported
 
     mime = QMimeData()
     mime.setText(text)
@@ -447,7 +447,7 @@ SECOND = [("Second", 2.0, 2.5), ("line.", 2.5, 3.0)]
 
 
 def test_cut_a_word_and_paste_it_two_paragraphs_later_keeps_its_audio(qt_app, tmp_path, qtbot):
-    from kokoro_gui.daw import imported
+    from kokoro_hf.daw import imported
 
     document, editor = qt_app.document, qt_app.editor
     _source, (first_id, second_id) = _recording(qt_app, tmp_path, [HELLO, SECOND])
@@ -504,8 +504,8 @@ def test_paste_from_another_project_imports_its_recording(qt_app, tmp_path):
     import numpy as np
     import soundfile as sf
 
-    from kokoro_gui.daw import imported
-    from kokoro_gui.qt import project as project_io
+    from kokoro_hf.daw import imported
+    from kokoro_hf.qt import project as project_io
 
     other_dir, _other_id = project_io.create_project_dir()
     wav = str(tmp_path / "elsewhere.wav")
@@ -530,8 +530,8 @@ def test_paste_from_another_project_relinks_a_recording_missing_here(qt_app, tmp
     import numpy as np
     import soundfile as sf
 
-    from kokoro_gui.daw import imported
-    from kokoro_gui.qt import project as project_io
+    from kokoro_hf.daw import imported
+    from kokoro_hf.qt import project as project_io
 
     other_dir, _other_id = project_io.create_project_dir()
     wav = str(tmp_path / "elsewhere.wav")
@@ -604,8 +604,8 @@ def test_deleting_imported_words_undoes_with_their_timing(qt_app, tmp_path, qtbo
 def test_typing_inside_a_recording_splits_it_and_undo_joins_it_back(qt_app, tmp_path, qtbot):
     import copy
 
-    from kokoro_gui.daw import imported
-    from kokoro_gui.qt import theme
+    from kokoro_hf.daw import imported
+    from kokoro_hf.qt import theme
 
     document, editor = qt_app.document, qt_app.editor
     _source, (clip_id,) = _recording(qt_app, tmp_path, [HELLO])
@@ -746,7 +746,7 @@ def _write_fx_preset(name):
     import json
     import os
 
-    import kokoro_gui.qt.app as qt_app_module
+    import kokoro_hf.qt.app as qt_app_module
 
     os.makedirs(qt_app_module.FX_PRESETS_DIR, exist_ok=True)
     with open(os.path.join(qt_app_module.FX_PRESETS_DIR, f"{name}.json"), "w", encoding="utf-8") as f:
@@ -782,7 +782,7 @@ def test_shorthand_with_an_unknown_fx_still_makes_the_clip(qtbot, qt_app):
 
 def test_a_shorthand_clip_keeps_its_tag_but_never_speaks_it(qtbot, qt_app):
     """The tag stays in the clip's text but not in what it speaks."""
-    from kokoro_gui.daw.dirty import spoken_text
+    from kokoro_hf.daw.dirty import spoken_text
 
     editor = _editor(qt_app)
     alice = Character.from_preset_dict("Alice", {"voice": "af_bella"})

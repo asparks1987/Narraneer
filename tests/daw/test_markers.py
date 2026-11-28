@@ -1,7 +1,7 @@
-"""Tests for kokoro_gui/daw/markers.py (phase 2, A3)."""
-from kokoro_gui.daw import markers
-from kokoro_gui.daw.models import Document
-from kokoro_gui.daw.undo import SetFieldCommand
+"""Tests for kokoro_hf/daw/markers.py (phase 2, A3)."""
+from kokoro_hf.daw import markers
+from kokoro_hf.daw.models import Document
+from kokoro_hf.daw.undo import SetFieldCommand
 
 
 def test_add_keeps_the_list_sorted_and_names_defaults():

@@ -12,12 +12,12 @@ def _stub_get_text(monkeypatch, value):
 
 
 def test_save_fx_preset_writes_every_fx_key(qt_app, monkeypatch):
-    from kokoro_gui.qt import spec
+    from kokoro_hf.qt import spec
     _stub_get_text(monkeypatch, "MyFX")
     qt_app.fx_dock._value_widgets["gain_db"].setValue(3.0)
     qt_app.fx_dock._save_preset_dialog()
 
-    import kokoro_gui.qt.app as qt_app_module
+    import kokoro_hf.qt.app as qt_app_module
     fpath = os.path.join(qt_app_module.FX_PRESETS_DIR, "MyFX.json")
     assert os.path.exists(fpath)
     with open(fpath, encoding="utf-8") as f:

@@ -1,5 +1,5 @@
 """
-Shared fixtures for the KokoroGUI test suite.
+Shared fixtures for the KokoroHF test suite.
 
 Policy: every test that generates a config dict should build it through
 `make_config`, which defaults `caching=False`. Only tests/test_caching.py
@@ -23,11 +23,11 @@ import torch
 
 import kokoro_engine
 from kokoro_engine import KokoroEngine
-from kokoro_gui.engine import runtime
-from kokoro_gui.engine.wordtiming import TimedResult, even_tokens
+from kokoro_hf.engine import runtime
+from kokoro_hf.engine.wordtiming import TimedResult, even_tokens
 
 # One shared timestamp per pytest invocation, mirroring the Qt frontend's
-# "%Y%m%d%H%M%S" timecode convention (kokoro_gui/qt/app.py).
+# "%Y%m%d%H%M%S" timecode convention (kokoro_hf/qt/app.py).
 _RUN_TS = time.strftime("%Y%m%d%H%M%S")
 
 
@@ -37,12 +37,12 @@ _RUN_TS = time.strftime("%Y%m%d%H%M%S")
 
 @pytest.fixture(autouse=True, scope="session")
 def _verify_derived_state():
-    """Verify mode for the whole suite (kokoro_gui/daw/revision.py): every
+    """Verify mode for the whole suite (kokoro_hf/daw/revision.py): every
     cached index or dirty set is also computed from scratch, and a mismatch
     raises `derived.StaleCacheError`. Every test that edits a document and
     then reads a highlight, a stale flag or a placement is also a test that
     the edit invalidated the caches."""
-    from kokoro_gui.daw import revision
+    from kokoro_hf.daw import revision
 
     revision.set_verify(True)
     yield
@@ -51,7 +51,7 @@ def _verify_derived_state():
 
 @pytest.fixture
 def isolated_dirs(tmp_path, monkeypatch):
-    """Redirect the shared storage dirs (`kokoro_gui/engine/runtime.py`) into
+    """Redirect the shared storage dirs (`kokoro_hf/engine/runtime.py`) into
     tmp_path."""
     custom_voices = tmp_path / "custom_voices"
     cache_dir = tmp_path / "cache"
@@ -65,8 +65,8 @@ def isolated_dirs(tmp_path, monkeypatch):
     # _process_text_async run in the suite would write a real
     # generation_stats.json into the repo working directory.
     monkeypatch.setattr(runtime, "STATS_FILE", str(tmp_path / "generation_stats.json"))
-    # The global character library (kokoro_gui/daw/library.py), same idea.
-    from kokoro_gui.daw import library as library_module
+    # The global character library (kokoro_hf/daw/library.py), same idea.
+    from kokoro_hf.daw import library as library_module
     monkeypatch.setattr(library_module, "LIBRARY_DIR", str(tmp_path / "characters"))
     return SimpleNamespace(custom_voices=custom_voices, cache_dir=cache_dir, out_dir=out_dir)
 
@@ -216,8 +216,8 @@ def strip_ansi(text: str) -> str:
 # GUI-level fixtures
 # ---------------------------------------------------------------------------
 #
-# The Tk frontend (gui.py, kokoro_gui/ui/) has been retired now that the Qt
-# frontend (kokoro_gui/qt/) reached parity - see PLAN_qt_and_engine_abstraction.md.
+# The Tk frontend (gui.py, kokoro_hf/ui/) has been retired now that the Qt
+# frontend (kokoro_hf/qt/) reached parity - see PLAN_qt_and_engine_abstraction.md.
 # StubEngine stays here (not moved into tests/gui_qt/) because it's imported
 # by tests/gui_qt/conftest.py's `qt_app` fixture too.
 
@@ -246,9 +246,9 @@ class StubEngine:
         self.cancel = MagicMock()
 
     # The segment-key trio CachingMixin gives real engines
-    # (kokoro_gui/engine/caching.py): the adapter forwards to these.
+    # (kokoro_hf/engine/caching.py): the adapter forwards to these.
     def engine_version(self):
-        from kokoro_gui.engine.caching import get_engine_version
+        from kokoro_hf.engine.caching import get_engine_version
 
         return get_engine_version("kokoro")
 
@@ -256,7 +256,7 @@ class StubEngine:
         return {}
 
     def resolve_voice_path(self, name, project_dir=None):
-        from kokoro_gui.engine.voices import VoiceMixingMixin
+        from kokoro_hf.engine.voices import VoiceMixingMixin
 
         return VoiceMixingMixin.resolve_voice_path(self, name, project_dir)
 
@@ -268,13 +268,13 @@ class StubEngine:
 @pytest.fixture
 def toneclone_plugin(monkeypatch):
     """Registers tests/plugins/toneclone.py through the real discovery path:
-    `importlib.metadata.entry_points` hands out a `kokorogui.engines` entry
+    `importlib.metadata.entry_points` hands out a `kokorohf.engines` entry
     point for it and `load_engines()` loads it. Unregistered afterwards, so
     no other test sees a fourth engine."""
     import importlib.metadata
 
-    from kokoro_gui import engines
-    from kokoro_gui.engines import registry
+    from kokoro_hf import engines
+    from kokoro_hf.engines import registry
 
     entry_point = importlib.metadata.EntryPoint(
         name="toneclone", value="tests.plugins.toneclone:ToneCloneAdapter", group=engines.ENTRY_POINT_GROUP)

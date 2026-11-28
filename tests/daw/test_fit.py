@@ -1,11 +1,11 @@
-"""kokoro_gui/daw/fit.py: the speaking rates learned from generated clips."""
+"""kokoro_hf/daw/fit.py: the speaking rates learned from generated clips."""
 import numpy as np
 import pytest
 import soundfile as sf
 
-from kokoro_gui.daw import fit
-from kokoro_gui.daw.models import Character, Clip, Document, Run, Segment
-from kokoro_gui.daw.undo import ImportBedCommand
+from kokoro_hf.daw import fit
+from kokoro_hf.daw.models import Character, Clip, Document, Run, Segment
+from kokoro_hf.daw.undo import ImportBedCommand
 
 
 def _document():

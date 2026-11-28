@@ -3,9 +3,9 @@ a foreign-format lang_code reaches KPipeline directly.
 
 Motivating bug report: a user who'd previously used the Audio8 backend (whose
 lang_code values are full language names, e.g. "English" - see
-kokoro_gui/engines/audio8_tts.py) saw "Pipeline Init Failed" on every launch
+kokoro_hf/engines/audio8_tts.py) saw "Pipeline Init Failed" on every launch
 with the Kokoro engine active, even though the Settings dock's own combo
-(kokoro_gui/qt/docks/settings_dock.py's SchemaFormWidget._set_combo)
+(kokoro_hf/qt/docks/settings_dock.py's SchemaFormWidget._set_combo)
 reconciles an unrecognized stored value to a valid default when building the
 Language field - confirmed independently, against the user's real
 config_qt.json, to correctly resolve "English" to "a" before ever calling
@@ -77,7 +77,7 @@ def test_valid_lang_code_succeeds_without_a_retry(engine, monkeypatch):
 def test_ensure_ready_loads_on_the_engines_worker(engine, monkeypatch):
     """The adapter's `ensure_ready` (what the GUI calls) runs the load on
     the engine's own worker and answers `is_ready` afterwards."""
-    from kokoro_gui.engines.kokoro import KokoroBackendAdapter
+    from kokoro_hf.engines.kokoro import KokoroBackendAdapter
 
     calls = []
     monkeypatch.setattr(kokoro_engine, "PIPELINE_DEVICE", None)

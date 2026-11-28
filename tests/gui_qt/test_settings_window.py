@@ -1,10 +1,10 @@
-"""Options > Settings... (kokoro_gui/qt/settings_window.py): the program and
+"""Options > Settings... (kokoro_hf/qt/settings_window.py): the program and
 project settings, staged until Apply or OK."""
 import json
 
 import pytest
 
-from kokoro_gui.qt.settings_window import PAGES
+from kokoro_hf.qt.settings_window import PAGES
 
 
 @pytest.fixture
@@ -91,7 +91,7 @@ def test_segmentation_lands_in_app_settings_and_get_state(qt_app, window):
 
 
 def test_threads_are_per_engine(qt_app, window):
-    import kokoro_gui.qt.app as qt_app_module
+    import kokoro_hf.qt.app as qt_app_module
 
     window.engine_forms["kokoro"].widget_for("num_threads").setValue(4)
     window.apply()
@@ -174,7 +174,7 @@ def test_track_layout_switches_both_ways(qt_app):
     """Grill PR4: Unified puts clips on "Lane N" tracks by the lane rule;
     One per character puts them back on character tracks. Each switch is
     one undo step with its relane."""
-    from kokoro_gui.daw.models import Character
+    from kokoro_hf.daw.models import Character
 
     doc = qt_app.document
     alice = doc.characters[0]

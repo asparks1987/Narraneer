@@ -4,7 +4,7 @@ save/delete of wav+transcript references, and the auto-transcribe button.
 Switching to the "audio8" engine builds a *real* `Audio8Engine` (the
 registry factory has no stub-swapping hook the way `qt_app`'s fixture
 patches `KokoroEngine` -> `StubEngine`), so its model load
-(`kokoro_gui.engines.audio8_tts._get_model`) is monkeypatched to a fast fake
+(`kokoro_hf.engines.audio8_tts._get_model`) is monkeypatched to a fast fake
 before every switch - never touches `transformers`/downloads a model.
 """
 import os
@@ -12,18 +12,18 @@ import os
 import numpy as np
 import soundfile as sf
 
-from kokoro_gui.engines import audio8_tts
-from kokoro_gui.engines.audio8_tts import Audio8ReferenceStore
+from kokoro_hf.engines import audio8_tts
+from kokoro_hf.engines.audio8_tts import Audio8ReferenceStore
 
-# `kokoro_gui.qt.docks.voice_clone_dock` is deliberately never imported at
-# this module's top level - `kokoro_gui.qt.app`/`kokoro_gui.qt.docks` have a
+# `kokoro_hf.qt.docks.voice_clone_dock` is deliberately never imported at
+# this module's top level - `kokoro_hf.qt.app`/`kokoro_hf.qt.docks` have a
 # documented circular-import relationship (see app.py's module docstring)
-# that only resolves when `kokoro_gui.qt.app` is imported first, which the
+# that only resolves when `kokoro_hf.qt.app` is imported first, which the
 # `qt_app` fixture guarantees but a bare top-level import here would not.
 # `monkeypatch.setattr("module.path.attr", ...)` (string target) below
 # imports the module lazily, at test-run time, after `qt_app` has already
 # done so.
-_TRANSCRIBE_TARGET = "kokoro_gui.qt.docks.voice_clone_dock.transcribe_wav"
+_TRANSCRIBE_TARGET = "kokoro_hf.qt.docks.voice_clone_dock.transcribe_wav"
 
 
 def _switch_to_audio8(qt_app, monkeypatch):
@@ -276,7 +276,7 @@ def test_browse_sets_field_and_saves(qt_app, monkeypatch, tmp_path):
 
     browsed = tmp_path / "browsed-model"
     monkeypatch.setattr(
-        "kokoro_gui.qt.docks.voice_clone_dock.QFileDialog.getExistingDirectory",
+        "kokoro_hf.qt.docks.voice_clone_dock.QFileDialog.getExistingDirectory",
         lambda *a, **k: str(browsed),
     )
     dock._browse_vosk_model()
@@ -317,8 +317,8 @@ def test_asr_engine_choice_persists_via_get_state(qt_app, monkeypatch):
 # --- Whisper first-use download prompt (grill PR5) --------------------------
 
 def _whisper_not_cached(monkeypatch, answer):
-    from kokoro_gui.engine import asr
-    from kokoro_gui.qt import asr_prompt
+    from kokoro_hf.engine import asr
+    from kokoro_hf.qt import asr_prompt
 
     asked = []
     monkeypatch.setattr(asr, "whisper_model_cached", lambda name=None: False)
@@ -328,7 +328,7 @@ def _whisper_not_cached(monkeypatch, answer):
 
 
 def test_whisper_download_prompt_names_the_size_and_says_downloading(qt_app, monkeypatch, tmp_path, qtbot):
-    from kokoro_gui.qt import asr_prompt
+    from kokoro_hf.qt import asr_prompt
 
     monkeypatch.delenv("WHISPER_MODEL", raising=False)
     _switch_to_audio8(qt_app, monkeypatch)
@@ -347,7 +347,7 @@ def test_whisper_download_prompt_names_the_size_and_says_downloading(qt_app, mon
 
 
 def test_whisper_download_prompt_use_another_engine_switches_without_transcribing(qt_app, monkeypatch, tmp_path):
-    from kokoro_gui.qt import asr_prompt
+    from kokoro_hf.qt import asr_prompt
 
     _switch_to_audio8(qt_app, monkeypatch)
     _whisper_not_cached(monkeypatch, asr_prompt.OTHER_ENGINE)
@@ -364,7 +364,7 @@ def test_whisper_download_prompt_use_another_engine_switches_without_transcribin
 
 
 def test_whisper_download_prompt_cancel_does_nothing(qt_app, monkeypatch, tmp_path):
-    from kokoro_gui.qt import asr_prompt
+    from kokoro_hf.qt import asr_prompt
 
     _switch_to_audio8(qt_app, monkeypatch)
     _whisper_not_cached(monkeypatch, asr_prompt.CANCEL)

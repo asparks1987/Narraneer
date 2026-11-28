@@ -16,7 +16,7 @@ def _ref_wav(tmp_path):
 
 
 def test_a_plugin_engine_works_end_to_end(qt_app, qtbot, toneclone_plugin, tmp_path):
-    from kokoro_gui.qt.characters_dialog import CharactersDialog
+    from kokoro_hf.qt.characters_dialog import CharactersDialog
 
     # It's listed wherever an engine is picked.
     assert ("ToneClone (test)", "toneclone") in qt_app.engine_choices()

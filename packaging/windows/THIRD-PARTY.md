@@ -1,6 +1,6 @@
 # Windows package third-party software
 
-KokoroGUI retains its Apache-2.0 license. The package includes an independent,
+KokoroHF retains its Apache-2.0 license. The package includes an independent,
 replaceable Python runtime and Python wheels. The Windows requirements lock
 identifies the wheels. License files from the runtime and wheels are installed
 with them.

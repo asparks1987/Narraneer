@@ -1,10 +1,10 @@
-"""Tests for kokoro_gui/qt/waveform_view.py's WaveformItem/WaveformView -
+"""Tests for kokoro_hf/qt/waveform_view.py's WaveformItem/WaveformView -
 needs qtbot/offscreen but not the full qt_app (QtTTSApp) fixture, since this
 widget has no dependency on the app at all (Workstream 3 spike)."""
 import numpy as np
 import soundfile as sf
 
-from kokoro_gui.qt.waveform_view import WaveformItem, WaveformView
+from kokoro_hf.qt.waveform_view import WaveformItem, WaveformView
 
 
 def _write_silent_wav(path, sample_rate=8000, seconds=0.25):

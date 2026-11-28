@@ -4,7 +4,7 @@ the transcript editor pushing commands instead of mutating the document
 directly."""
 from PySide6.QtGui import QKeySequence, QTextCursor
 
-from kokoro_gui.qt.timeline_view import ClipBlockItem
+from kokoro_hf.qt.timeline_view import ClipBlockItem
 
 
 def _editor(qt_app):

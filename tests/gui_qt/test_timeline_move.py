@@ -3,8 +3,8 @@ grill Q13): a horizontal drop pins a timestamp, and a drop before the
 text-order predecessor also moves the clip's text."""
 from PySide6.QtGui import QTextCursor
 
-from kokoro_gui.daw.arrangement import compute_arrangement
-from kokoro_gui.daw.models import Character
+from kokoro_hf.daw.arrangement import compute_arrangement
+from kokoro_hf.daw.models import Character
 
 
 def _type(editor, text):
@@ -16,7 +16,7 @@ def _type(editor, text):
 def _two_clips(qt_app):
     bob = Character.from_preset_dict("Bob", {})
     qt_app.document.characters.append(bob)
-    from kokoro_gui.daw.models import Track
+    from kokoro_hf.daw.models import Track
 
     qt_app.document.tracks.append(Track(name="Bob", character_id=bob.id, order_index=1))
     _type(qt_app.editor, "aaaaaaaaaa bbbbbbbbbb")
@@ -62,7 +62,7 @@ def test_dropping_an_onset_aligned_clip_lands_its_block_where_it_was_dropped(qt_
     import numpy as np
     import soundfile as sf
 
-    from kokoro_gui.daw.models import Segment
+    from kokoro_hf.daw.models import Segment
 
     a, _b = _two_clips(qt_app)
     path = str(tmp_path / "a.wav")

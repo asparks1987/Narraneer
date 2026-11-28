@@ -1,4 +1,4 @@
-"""Tests for process_chunk_task's caching logic (kokoro_gui/engine/caching.py)
+"""Tests for process_chunk_task's caching logic (kokoro_hf/engine/caching.py)
 and the compute_cache_key helper it's built on
 (PLAN_qt_and_engine_abstraction.md workstream 2).
 
@@ -13,9 +13,9 @@ import pytest
 import soundfile as sf
 
 import kokoro_engine
-from kokoro_gui.engine.caching import CACHE_SCHEMA_VERSION, compute_cache_key
-from kokoro_gui.engines import audio8_tts
-from kokoro_gui.engines.audio8_tts import Audio8Engine, Audio8ReferenceStore
+from kokoro_hf.engine.caching import CACHE_SCHEMA_VERSION, compute_cache_key
+from kokoro_hf.engines import audio8_tts
+from kokoro_hf.engines.audio8_tts import Audio8Engine, Audio8ReferenceStore
 
 
 def _hash(text, config, eff_speed=None, lang_code=None, engine_id="kokoro"):
@@ -63,7 +63,7 @@ def test_cache_hit_skips_pipeline_call(engine, isolated_dirs, make_config, monke
 
 
 def test_generate_clip_audio_cache_hits_like_batch_path(engine, isolated_dirs, make_config, monkeypatch):
-    # kokoro_gui/engine/conversion.py's generate_clip_audio (the per-clip
+    # kokoro_hf/engine/conversion.py's generate_clip_audio (the per-clip
     # Generate entry point - Claude/PLAN_daw_ui_ux_redesign.md) is a thin
     # asyncio.to_thread wrapper around process_chunk_task; confirms it
     # doesn't interfere with that method's own already-tested cache-hit path.
@@ -224,7 +224,7 @@ def test_engine_id_change_invalidates_cache(engine, fake_pipeline, isolated_dirs
 
 
 def test_engine_version_change_invalidates_cache(engine, fake_pipeline, isolated_dirs, make_config, monkeypatch):
-    import kokoro_gui.engine.caching as caching_mod
+    import kokoro_hf.engine.caching as caching_mod
 
     text = "Hello world."
     config = make_config(caching=True)
@@ -252,7 +252,7 @@ def test_compute_cache_key_extra_none_matches_no_extra_arg():
 def test_compute_cache_key_extra_dict_changes_hash():
     """Audio8Engine folds a reference transcript into `extra` so editing the
     transcript for the same reference wav (same name, same content hash)
-    still invalidates the cache - see kokoro_gui/engines/audio8_tts.py's
+    still invalidates the cache - see kokoro_hf/engines/audio8_tts.py's
     process_chunk_task."""
     base = compute_cache_key("Hello.", "/refs/alice.wav", 1.0, "English", engine_id="audio8",
                               extra={"ref_transcript": "Hi there."})
@@ -265,7 +265,7 @@ def test_compute_cache_key_extra_dict_changes_hash():
 
 
 def test_schema_version_bump_invalidates_cache(engine, fake_pipeline, isolated_dirs, make_config, monkeypatch):
-    import kokoro_gui.engine.caching as caching_mod
+    import kokoro_hf.engine.caching as caching_mod
 
     text = "Hello world."
     config = make_config(caching=True)
@@ -279,7 +279,7 @@ def test_schema_version_bump_invalidates_cache(engine, fake_pipeline, isolated_d
     assert len(cache_files) == 2
 
 
-# --- Audio8Engine: its own hand-rolled caching (kokoro_gui/engines/audio8_tts.py) --
+# --- Audio8Engine: its own hand-rolled caching (kokoro_hf/engines/audio8_tts.py) --
 #
 # Audio8Engine doesn't use CachingMixin (see that module's docstring - 24000Hz
 # hardcoding vs. its own 44100Hz), but still participates in the same
@@ -424,7 +424,7 @@ def _project_config(make_config, project_dir, **overrides):
 
 def test_cache_key_naming_writes_one_file_named_by_the_key_and_nothing_in_cache_dir(
         engine, fake_pipeline, isolated_dirs, make_config, tmp_path):
-    from kokoro_gui.engine.caching import segment_key
+    from kokoro_hf.engine.caching import segment_key
 
     project = tmp_path / "audio"
     project.mkdir()
@@ -526,7 +526,7 @@ def test_audio8_cache_key_naming_names_files_by_the_shared_key(isolated_dirs, tm
     file stem is that same key (one function for both, section 2.3)."""
     import numpy as np
 
-    from kokoro_gui.engine.caching import segment_key
+    from kokoro_hf.engine.caching import segment_key
 
     monkeypatch.setattr(audio8_tts, "AUDIO8_REFS_DIR", str(tmp_path / "audio8_refs"))
     wav_path = tmp_path / "ref.wav"
@@ -556,7 +556,7 @@ def test_audio8_cache_key_naming_names_files_by_the_shared_key(isolated_dirs, tm
 
 
 # ---------------------------------------------------------------------------
-# one file per piece (pieces from kokoro_gui/engine/segmenting.py)
+# one file per piece (pieces from kokoro_hf/engine/segmenting.py)
 # ---------------------------------------------------------------------------
 
 def test_process_chunk_task_writes_one_file_per_piece_even_when_the_pipeline_splits_one(
@@ -591,7 +591,7 @@ def test_process_chunk_task_writes_one_file_per_piece_even_when_the_pipeline_spl
 
 def test_process_chunk_task_offsets_token_times_of_later_results_in_a_piece(
         engine, isolated_dirs, make_config, monkeypatch):
-    from kokoro_gui.engine.wordtiming import TimedResult, TimedToken
+    from kokoro_hf.engine.wordtiming import TimedResult, TimedToken
 
     class TokenPipeline:
         def __call__(self, text, voice=None, speed=1.0, split_pattern=r"\n+"):

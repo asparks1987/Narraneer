@@ -3,10 +3,10 @@ timeline as a clip with `source == "nested"`, a `child` reference and one
 read-only placeholder run holding the child's title."""
 import pytest
 
-from kokoro_gui.daw.arrangement import compute_arrangement
-from kokoro_gui.daw.auto_split import plan_auto_split_clips
-from kokoro_gui.daw.models import PLACEHOLDER, Character, Clip, Document
-from kokoro_gui.daw.serialization import document_from_dict, document_to_dict
+from kokoro_hf.daw.arrangement import compute_arrangement
+from kokoro_hf.daw.auto_split import plan_auto_split_clips
+from kokoro_hf.daw.models import PLACEHOLDER, Character, Clip, Document
+from kokoro_hf.daw.serialization import document_from_dict, document_to_dict
 
 
 def _book():
@@ -105,7 +105,7 @@ def test_renaming_rewrites_the_placeholder_run():
 
 
 def test_required_features_name_nested():
-    from kokoro_gui.qt.project import SUPPORTED_FEATURES, required_features
+    from kokoro_hf.qt.project import SUPPORTED_FEATURES, required_features
 
     doc, _chapter, _ = _book()
     assert "nested" in required_features(doc)
@@ -114,7 +114,7 @@ def test_required_features_name_nested():
 
 
 def test_display_title_prefers_the_title_setting():
-    from kokoro_gui.qt.project import display_title
+    from kokoro_hf.qt.project import display_title
 
     assert display_title({"title": " Chapter 12 "}, "/x/book.tbaw") == "Chapter 12"
     assert display_title({}, "/x/book.tbaw") == "book"

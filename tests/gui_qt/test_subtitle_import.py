@@ -5,8 +5,8 @@ import os
 import numpy as np
 import soundfile as sf
 
-from kokoro_gui.daw.models import Character
-from kokoro_gui.qt.speaker_mapping_dialog import (
+from kokoro_hf.daw.models import Character
+from kokoro_hf.qt.speaker_mapping_dialog import (
     NARRATOR, NEW_CHARACTER, NO_SPEAKER, SpeakerMappingDialog, resolve_mapping, speaker_rows,
 )
 
@@ -237,7 +237,7 @@ def test_dragging_a_cue_moves_it_and_keeps_it_locked(qt_app, tmp_path):
 
 
 def test_speaker_rows_lists_each_speaker_once_then_the_untagged_row():
-    from kokoro_gui.daw.subtitles import Cue
+    from kokoro_hf.daw.subtitles import Cue
 
     cues = [Cue(0, 1, "a", "Bob"), Cue(1, 2, "b", None), Cue(2, 3, "c", "Alice"), Cue(3, 4, "d", "Bob")]
 

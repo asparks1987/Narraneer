@@ -1,11 +1,11 @@
-"""Tests for kokoro_gui/qt/docks/timeline_dock.py's TimelineDock, wired into
+"""Tests for kokoro_hf/qt/docks/timeline_dock.py's TimelineDock, wired into
 the running app - qt_app fixture. Reuses test_transcript_editor.py's
 editor-driving helpers to confirm the refresh mechanism end-to-end (via the
 real editor, not just calling Document methods directly)."""
 from PySide6.QtCore import QMimeData, Qt
 from PySide6.QtGui import QTextCursor
 
-from kokoro_gui.qt.timeline_view import ClipBlockItem
+from kokoro_hf.qt.timeline_view import ClipBlockItem
 
 
 def _editor(qt_app):
@@ -21,7 +21,7 @@ def _set_text_via_real_edit(editor, text):
 def _mime_with_character(text, character_id):
     mime = QMimeData()
     mime.setText(text)
-    mime.setData("application/x-kokorogui-character-id", character_id.encode("utf-8"))
+    mime.setData("application/x-kokorohf-character-id", character_id.encode("utf-8"))
     return mime
 
 

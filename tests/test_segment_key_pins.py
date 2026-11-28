@@ -14,11 +14,11 @@ import importlib.metadata
 
 import pytest
 
-from kokoro_gui.engine import caching
-from kokoro_gui.engines import audio8_tts
-from kokoro_gui.engines.audio8_tts import Audio8BackendAdapter, Audio8Engine
-from kokoro_gui.engines.dummy import DummyBackendAdapter, DummyEngine
-from kokoro_gui.engines.kokoro import KokoroBackendAdapter
+from kokoro_hf.engine import caching
+from kokoro_hf.engines import audio8_tts
+from kokoro_hf.engines.audio8_tts import Audio8BackendAdapter, Audio8Engine
+from kokoro_hf.engines.dummy import DummyBackendAdapter, DummyEngine
+from kokoro_hf.engines.kokoro import KokoroBackendAdapter
 from tests.conftest import StubEngine
 
 TEXT = "The quick brown fox jumps over the lazy dog."

@@ -1,9 +1,9 @@
-"""Plain-Python tests for kokoro_gui/daw/models.py - no Qt, no QT_QPA_PLATFORM
-needed, mirroring how tests/test_caching.py tests kokoro_gui/engine/caching.py
+"""Plain-Python tests for kokoro_hf/daw/models.py - no Qt, no QT_QPA_PLATFORM
+needed, mirroring how tests/test_caching.py tests kokoro_hf/engine/caching.py
 with zero GUI dependency."""
 import pytest
 
-from kokoro_gui.daw.models import Character, Clip, Document, Run, Segment, Track
+from kokoro_hf.daw.models import Character, Clip, Document, Run, Segment, Track
 
 
 # ---------------------------------------------------------------------------
@@ -12,7 +12,7 @@ from kokoro_gui.daw.models import Character, Clip, Document, Run, Segment, Track
 
 def test_character_from_preset_dict_filters_disallowed_keys():
     # out_dir/filename are never allowed into a preset-derived trust
-    # boundary (see kokoro_gui/engine/presets.py's ALLOWED_PRESET_KEYS docs).
+    # boundary (see kokoro_hf/engine/presets.py's ALLOWED_PRESET_KEYS docs).
     character = Character.from_preset_dict(
         "Alice", {"voice": "af_bella", "speed": 1.2, "out_dir": "/etc", "filename": "pwn"}
     )
@@ -231,7 +231,7 @@ def test_dirty_clips_delegates_to_dirty_module(monkeypatch):
         calls.append(c)
         return c is clip
 
-    monkeypatch.setattr("kokoro_gui.daw.dirty.is_clip_dirty", fake_is_dirty)
+    monkeypatch.setattr("kokoro_hf.daw.dirty.is_clip_dirty", fake_is_dirty)
     assert doc.dirty_clips() == [clip]
     assert calls == [clip, other]
 
@@ -240,7 +240,7 @@ def test_dirty_clips_delegates_to_dirty_module(monkeypatch):
 
 
 def test_first_assignment_makes_the_characters_track_named_after_it():
-    from kokoro_gui.daw.undo import AssignCharacterCommand
+    from kokoro_hf.daw.undo import AssignCharacterCommand
 
     alice = Character.from_preset_dict("Alice", {})
     bob = Character.from_preset_dict("Bob", {})
@@ -494,7 +494,7 @@ def test_deleting_a_whole_imported_clip_removes_it():
 
 
 def test_undoing_a_text_edit_restores_the_words_and_the_one_clip():
-    from kokoro_gui.daw.undo import TextEditCommand
+    from kokoro_hf.daw.undo import TextEditCommand
 
     doc, (clip,) = _recording(HELLO)
     doc.undo_stack.push(TextEditCommand(12, 0, 3, "Hello there my world"))
@@ -635,7 +635,7 @@ def test_apply_words_with_an_unknown_source_leaves_the_span_untagged():
 
 
 def test_apply_words_command_undo_restores_runs_clips_and_sources():
-    from kokoro_gui.daw.undo import ApplyWordsCommand
+    from kokoro_hf.daw.undo import ApplyWordsCommand
 
     doc = Document.from_plain_text("there")
     sources = {SOURCE: {"path": SOURCE_PATH, "sample_rate": 24000, "duration_s": 10.0}}

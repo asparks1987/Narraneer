@@ -1,12 +1,12 @@
-"""Tests for kokoro_gui/daw/mixdown.py - offline export of a clip document
+"""Tests for kokoro_hf/daw/mixdown.py - offline export of a clip document
 (section 6 of Claude/PLAN_ui_shell_redesign.md). Writes real wav files
 into tmp_path; no engine, no Qt."""
 import numpy as np
 import soundfile as sf
 
-from kokoro_gui.daw.arrangement import compute_arrangement
-from kokoro_gui.daw.mixdown import mixdown, write_srt
-from kokoro_gui.daw.models import Character, Clip, Document, Run, Segment, Track
+from kokoro_hf.daw.arrangement import compute_arrangement
+from kokoro_hf.daw.mixdown import mixdown, write_srt
+from kokoro_hf.daw.models import Character, Clip, Document, Run, Segment, Track
 
 
 def _doc(text, tagged, **kwargs):
@@ -124,7 +124,7 @@ def test_write_srt_skips_estimated_and_empty_clips(tmp_path):
 
 def test_mixdown_applies_post_config_per_clip(tmp_path):
     """Export reads the raw segment files through the same read-time
-    post-processing the transport plays (kokoro_gui/audio/post.py)."""
+    post-processing the transport plays (kokoro_hf/audio/post.py)."""
     doc, a, _b = _two_generated_clips(tmp_path)
     out = tmp_path / "out" / "mix.wav"
 
@@ -242,7 +242,7 @@ def test_word_level_srt_uses_stored_word_times(tmp_path):
 def test_a_soloed_track_without_clips_silences_nothing(tmp_path):
     """Grill PR4: an unused track isn't drawn, so its solo can't be turned
     off; it must not mute the tracks that are there."""
-    from kokoro_gui.daw.models import Track
+    from kokoro_hf.daw.models import Track
 
     doc, _a, _b = _two_generated_clips(tmp_path)
     doc.tracks.append(Track(name="unused", solo=True, order_index=9))
@@ -297,7 +297,7 @@ def test_an_imported_clip_crossfade_blends_the_two_sides_of_the_cut(tmp_path):
 
 
 def test_srt_and_cue_sheet_leave_out_inline_markup(tmp_path):
-    from kokoro_gui.daw.mixdown import write_cue_sheet
+    from kokoro_hf.daw.mixdown import write_cue_sheet
 
     alice = Character.from_preset_dict("Alice", {})
     track = Track(name="A", character_id=alice.id, order_index=0)

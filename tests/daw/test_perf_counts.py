@@ -6,8 +6,8 @@ runs. `tests/gui_qt/test_perf_counts.py` holds the widget half.
 """
 import pytest
 
-from kokoro_gui.daw import derived, dirty
-from kokoro_gui.daw.models import Character, Document
+from kokoro_hf.daw import derived, dirty
+from kokoro_hf.daw.models import Character, Document
 
 LINE = "A line of narration for one clip."
 CLIPS = 20
@@ -50,7 +50,7 @@ def test_an_edit_inside_one_clip_reruns_one_dirty_check(document, counted_dirty_
 
 
 def test_asking_again_without_a_change_reruns_nothing(document, counted_dirty_checks, monkeypatch):
-    from kokoro_gui.daw import revision
+    from kokoro_hf.daw import revision
 
     monkeypatch.setattr(revision, "VERIFY", False)  # verify mode reruns every check on purpose
     document.dirty_ids()
@@ -61,7 +61,7 @@ def test_asking_again_without_a_change_reruns_nothing(document, counted_dirty_ch
 
 
 def test_lookups_build_the_index_once(document, monkeypatch):
-    from kokoro_gui.daw import revision
+    from kokoro_hf.daw import revision
 
     monkeypatch.setattr(revision, "VERIFY", False)
     builds = []

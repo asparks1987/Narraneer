@@ -5,7 +5,7 @@ import numpy as np
 import soundfile as sf
 from PySide6.QtWidgets import QApplication
 
-from kokoro_gui.qt import project as project_io
+from kokoro_hf.qt import project as project_io
 
 RATE = 24000
 CUES = ("1\n00:00:01,000 --> 00:00:02,000\nFirst.\n\n"

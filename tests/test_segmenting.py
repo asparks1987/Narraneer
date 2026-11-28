@@ -1,8 +1,8 @@
-"""Tests for kokoro_gui/engine/segmenting.py: a word target, ranked boundary
+"""Tests for kokoro_hf/engine/segmenting.py: a word target, ranked boundary
 toggles (paragraph > sentence > pause > word), a hard limit at 2x the
 target (grill PR6)."""
-from kokoro_gui.engine.caching import split_segments
-from kokoro_gui.engine.segmenting import PARAGRAPH, PAUSE, SENTENCE, WORD, split_spans, split_text
+from kokoro_hf.engine.caching import split_segments
+from kokoro_hf.engine.segmenting import PARAGRAPH, PAUSE, SENTENCE, WORD, split_spans, split_text
 
 
 def _words(n, start=1, end="."):

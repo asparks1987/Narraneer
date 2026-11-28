@@ -4,11 +4,11 @@ import numpy as np
 import pytest
 import soundfile as sf
 
-from kokoro_gui.daw import beds
-from kokoro_gui.daw.arrangement import clip_audio_duration_s, compute_arrangement
-from kokoro_gui.daw.lanes import lane_numbers
-from kokoro_gui.daw.models import PLACEHOLDER, Character, Clip, Document, Run, Segment, Track
-from kokoro_gui.daw.undo import AssignCharacterCommand, ImportBedCommand, SetFieldCommand
+from kokoro_hf.daw import beds
+from kokoro_hf.daw.arrangement import clip_audio_duration_s, compute_arrangement
+from kokoro_hf.daw.lanes import lane_numbers
+from kokoro_hf.daw.models import PLACEHOLDER, Character, Clip, Document, Run, Segment, Track
+from kokoro_hf.daw.undo import AssignCharacterCommand, ImportBedCommand, SetFieldCommand
 
 RATE = 8000
 
@@ -170,7 +170,7 @@ def test_assign_character_command_never_splits_a_bed(bed_file):
 
 
 def test_a_bed_gets_no_subtitle(bed_file, tmp_path):
-    from kokoro_gui.daw.mixdown import write_srt
+    from kokoro_hf.daw.mixdown import write_srt
 
     doc, _first, _bed, _second = _doc_with_bed(bed_file, timeline_timestamp=0.0, pinned=True)
     path = write_srt(doc, compute_arrangement(doc, chars_per_second=10.0), str(tmp_path / "out.srt"))

@@ -1,4 +1,4 @@
-"""Tests for kokoro_gui/daw/library.py: the global character library store
+"""Tests for kokoro_hf/daw/library.py: the global character library store
 (phase 3 step 2) and `resolve_characters` (step 3)."""
 import json
 import logging
@@ -6,11 +6,11 @@ import os
 
 import pytest
 
-from kokoro_gui.daw import library as library_mod
-from kokoro_gui.daw.library import (
+from kokoro_hf.daw import library as library_mod
+from kokoro_hf.daw.library import (
     CharacterLibrary, linked_copy, resolve_characters, write_through,
 )
-from kokoro_gui.daw.models import Character, Document
+from kokoro_hf.daw.models import Character, Document
 
 
 @pytest.fixture
@@ -90,7 +90,7 @@ def test_corrupt_file_is_skipped_and_logged(lib, caplog):
     with open(os.path.join(lib.root, "list.json"), "w", encoding="utf-8") as f:
         f.write("[1, 2]")
 
-    with caplog.at_level(logging.WARNING, logger="kokoro_gui.daw.library"):
+    with caplog.at_level(logging.WARNING, logger="kokoro_hf.daw.library"):
         entries = lib.list()
 
     assert [c.library_id for c in entries] == [good]

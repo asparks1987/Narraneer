@@ -8,11 +8,11 @@ import soundfile as sf
 from PySide6.QtGui import QTextCursor
 from PySide6.QtWidgets import QMessageBox
 
-from kokoro_gui.daw.dirty import build_segments_from_results, compute_expected_cache_hash
+from kokoro_hf.daw.dirty import build_segments_from_results, compute_expected_cache_hash
 
-import kokoro_gui.qt.app  # noqa: F401 - app.py must load before any docks module (circular import)
-from kokoro_gui.qt.characters_dialog import CharactersDialog  # noqa: E402
-from kokoro_gui.qt.docks.export_dialog import ExportDialog, export_defaults, run_export  # noqa: E402
+import kokoro_hf.qt.app  # noqa: F401 - app.py must load before any docks module (circular import)
+from kokoro_hf.qt.characters_dialog import CharactersDialog  # noqa: E402
+from kokoro_hf.qt.docks.export_dialog import ExportDialog, export_defaults, run_export  # noqa: E402
 
 
 def _type(editor, text):
@@ -222,8 +222,8 @@ def test_characters_changed_refreshes_header_and_timeline(qt_app):
 
 
 def test_export_dialog_offers_channels_ranges_cue_sheet_and_word_srt(qt_app):
-    from kokoro_gui.daw import markers
-    from kokoro_gui.qt.docks.export_dialog import ExportDialog
+    from kokoro_hf.daw import markers
+    from kokoro_hf.qt.docks.export_dialog import ExportDialog
 
     qt_app.document.settings["markers"], _a = markers.add_marker(qt_app.document.settings, 1.0, name="A")
     qt_app.document.settings["markers"], _b = markers.add_marker(qt_app.document.settings, 3.0, name="B")
@@ -242,7 +242,7 @@ def test_export_dialog_offers_channels_ranges_cue_sheet_and_word_srt(qt_app):
 def test_characters_dialog_variants_table_edits_the_character(qt_app, monkeypatch):
     import dataclasses
 
-    from kokoro_gui.qt.characters_dialog import CharactersDialog
+    from kokoro_hf.qt.characters_dialog import CharactersDialog
 
     cloning = dataclasses.replace(qt_app.backend.capabilities, supports_voice_cloning=True)
     monkeypatch.setattr(qt_app.backend, "capabilities", cloning)
@@ -281,12 +281,12 @@ def test_transcript_variant_combo_sets_the_override_undoably(qt_app):
 
 
 def _scopes(dialog):
-    from kokoro_gui.qt.characters_dialog import _SCOPE_ROLE
+    from kokoro_hf.qt.characters_dialog import _SCOPE_ROLE
     return [dialog.list.item(i).data(_SCOPE_ROLE) for i in range(dialog.list.count())]
 
 
 def test_promote_makes_a_library_entry_and_links_the_record(qt_app):
-    from kokoro_gui.qt.characters_dialog import SCOPE_LIBRARY, SCOPE_LOCAL
+    from kokoro_hf.qt.characters_dialog import SCOPE_LIBRARY, SCOPE_LOCAL
 
     character = qt_app.document.characters[0]
     dialog = CharactersDialog(qt_app)
@@ -336,7 +336,7 @@ def test_renaming_edits_the_project_only_until_rename_in_library(qt_app):
 
 
 def test_add_from_library_inlines_a_linked_copy(qt_app):
-    from kokoro_gui.daw.models import Character
+    from kokoro_hf.daw.models import Character
 
     library = qt_app.character_library
     host_id = library.save(Character.from_preset_dict("Host", {"voice": "am_adam"}, highlight_color="#3fae7a"))
@@ -359,8 +359,8 @@ def test_add_from_library_inlines_a_linked_copy(qt_app):
 
 
 def test_a_character_missing_from_this_library_plays_its_snapshot(qt_app):
-    from kokoro_gui.daw.models import Character
-    from kokoro_gui.qt.characters_dialog import SCOPE_MISSING
+    from kokoro_hf.daw.models import Character
+    from kokoro_hf.qt.characters_dialog import SCOPE_MISSING
 
     orphan = Character.from_preset_dict("Visitor", {"voice": "bf_emma"}, library_id="from-another-machine")
     qt_app.document.characters.append(orphan)

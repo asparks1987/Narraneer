@@ -1,4 +1,4 @@
-"""Tests for kokoro_gui/daw/subtitles.py: SRT, WebVTT and ASS cues (phase 5
+"""Tests for kokoro_hf/daw/subtitles.py: SRT, WebVTT and ASS cues (phase 5
 D2). The files under fixtures/subtitles/ are byte-exact (see the
 .gitattributes there): dialogue.srt has CRLF line endings and no trailing
 blank line, bom.srt starts with a UTF-8 BOM."""
@@ -6,9 +6,9 @@ import os
 
 import pytest
 
-from kokoro_gui.daw.models import Character, Document
-from kokoro_gui.daw.subtitles import Cue, SubtitleError, decode_bytes, format_for_path, parse, parse_text
-from kokoro_gui.daw.undo import ImportCuesCommand
+from kokoro_hf.daw.models import Character, Document
+from kokoro_hf.daw.subtitles import Cue, SubtitleError, decode_bytes, format_for_path, parse, parse_text
+from kokoro_hf.daw.undo import ImportCuesCommand
 
 FIXTURES = os.path.join(os.path.dirname(__file__), "fixtures", "subtitles")
 
@@ -201,7 +201,7 @@ def test_a_time_past_48_hours_is_refused():
 
 
 def test_an_unreadable_timestamp_raises_subtitle_error_not_value_error():
-    from kokoro_gui.daw.subtitles import _seconds
+    from kokoro_hf.daw.subtitles import _seconds
 
     for stamp in ("00:00:01," + "5" * 5000, "1" * 5000 + ":00:00", "x"):
         with pytest.raises(SubtitleError):
@@ -231,7 +231,7 @@ def test_cue_is_frozen():
     assert cue.duration_s == 1.0
 
 
-# -- ImportCuesCommand (kokoro_gui/daw/undo.py) -------------------------------------
+# -- ImportCuesCommand (kokoro_hf/daw/undo.py) -------------------------------------
 
 
 def _cue_doc(text="Intro."):
@@ -259,7 +259,7 @@ def test_import_cues_appends_a_pinned_clip_per_cue_as_its_own_paragraph():
 
 
 def test_import_cues_fills_each_clips_reference_range_from_its_cue():
-    from kokoro_gui.daw.reference import reference_range
+    from kokoro_hf.daw.reference import reference_range
 
     doc, narrator = _cue_doc("")
     command = ImportCuesCommand([Cue(0.5, 1.25, "A"), Cue(3.0, 4.5, "B")], [narrator.id, narrator.id])
@@ -291,7 +291,7 @@ def test_import_cues_is_one_undo_step_and_redo_recreates_the_same_clips():
 
 
 def test_imported_cue_fields_survive_a_save_and_load():
-    from kokoro_gui.daw.serialization import document_from_dict, document_to_dict
+    from kokoro_hf.daw.serialization import document_from_dict, document_to_dict
 
     doc, narrator = _cue_doc("")
     doc.undo_stack.push(ImportCuesCommand([Cue(1.0, 2.5, "a\nb")], [narrator.id]))

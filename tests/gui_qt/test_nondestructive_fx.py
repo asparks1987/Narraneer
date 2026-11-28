@@ -1,14 +1,14 @@
-"""FX are read-time post-processing (kokoro_gui/audio/post.py +
-kokoro_gui/qt/fx_resolve.py): changing them re-renders what the transport
+"""FX are read-time post-processing (kokoro_hf/audio/post.py +
+kokoro_hf/qt/fx_resolve.py): changing them re-renders what the transport
 plays and never dirties the clip. These tests seed a "generated" clip with
 a real raw wav and check the transport/arrangement side, with StubEngine
 so nothing is synthesized."""
 import numpy as np
 import soundfile as sf
 
-from kokoro_gui.daw.dirty import compute_expected_cache_hash
-from kokoro_gui.daw.models import Segment
-from kokoro_gui.daw.undo import SetClipFxCommand
+from kokoro_hf.daw.dirty import compute_expected_cache_hash
+from kokoro_hf.daw.models import Segment
+from kokoro_hf.daw.undo import SetClipFxCommand
 
 RATE = 24000
 
@@ -162,8 +162,8 @@ def test_segments_with_a_range_are_measured_scheduled_and_drawn_as_slices(qt_app
 
 
 def test_an_imported_clips_ranges_are_scheduled_with_a_crossfade_at_each_join(qt_app, tmp_path):
-    from kokoro_gui.daw.imported import JOIN_CROSSFADE_S
-    from kokoro_gui.daw.models import Clip, Run
+    from kokoro_hf.daw.imported import JOIN_CROSSFADE_S
+    from kokoro_hf.daw.models import Clip, Run
 
     path = tmp_path / "recording.wav"
     sf.write(str(path), np.full(RATE * 2, 0.25, dtype=np.float32), RATE)

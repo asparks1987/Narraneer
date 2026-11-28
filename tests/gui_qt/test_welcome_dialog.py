@@ -1,11 +1,11 @@
-"""Welcome dialog (grill WF2, revised): kokoro_gui/qt/welcome_dialog.py and
+"""Welcome dialog (grill WF2, revised): kokoro_hf/qt/welcome_dialog.py and
 the `show_welcome` / File > Welcome... wiring in app.py."""
 import os
 
 from PySide6.QtGui import QTextCursor
 
-from kokoro_gui.daw.models import Character
-from kokoro_gui.qt.welcome_dialog import MISSING_SUFFIX
+from kokoro_hf.daw.models import Character
+from kokoro_hf.qt.welcome_dialog import MISSING_SUFFIX
 
 
 def _type(editor, text):
@@ -54,7 +54,7 @@ def test_lists_recent_with_current_first_and_resume_default(qt_app, tmp_path):
 
 
 def test_missing_row_is_disabled_and_can_be_removed(qt_app, tmp_path):
-    from kokoro_gui.qt import project as project_io
+    from kokoro_hf.qt import project as project_io
 
     ghost = str(tmp_path / "ghost.json")
     project_io.remember_recent(qt_app.settings, ghost)

@@ -6,10 +6,10 @@ import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QFileDialog
 
-import kokoro_gui.qt.app  # noqa: F401 - the app module first: the docks package imports it back
-from kokoro_gui.qt import project as project_io
-from kokoro_gui.qt.docks import video_dock
-from kokoro_gui.qt.workspace import ADVANCED, SIMPLE
+import kokoro_hf.qt.app  # noqa: F401 - the app module first: the docks package imports it back
+from kokoro_hf.qt import project as project_io
+from kokoro_hf.qt.docks import video_dock
+from kokoro_hf.qt.workspace import ADVANCED, SIMPLE
 
 
 @pytest.fixture(autouse=True)
@@ -206,7 +206,7 @@ def test_open_plays_the_bundled_copy_when_the_video_moved(qt_app, tmp_path, monk
 
 
 def test_export_dialog_bundles_the_video_only_when_asked(qt_app):
-    from kokoro_gui.qt.docks.export_dialog import ExportDialog, run_export
+    from kokoro_hf.qt.docks.export_dialog import ExportDialog, run_export
 
     dialog = ExportDialog(qt_app)
     assert dialog.bundle_video_check.isChecked() is False

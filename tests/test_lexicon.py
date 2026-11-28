@@ -39,7 +39,7 @@ def test_apply_lexicon_multiple_rules_applied(engine):
 
 
 def test_apply_lexicon_with_spans_maps_offsets_back():
-    from kokoro_gui.engine.lexicon import apply_lexicon, original_offset
+    from kokoro_hf.engine.lexicon import apply_lexicon, original_offset
 
     text = "Dr Who met Dr No."
     spoken, spans = apply_lexicon(text, {"Dr": "Doctor"}, with_spans=True)
@@ -52,7 +52,7 @@ def test_apply_lexicon_with_spans_maps_offsets_back():
 
 
 def test_apply_lexicon_spans_without_a_lexicon_are_identity():
-    from kokoro_gui.engine.lexicon import apply_lexicon, original_offset
+    from kokoro_hf.engine.lexicon import apply_lexicon, original_offset
 
     spoken, spans = apply_lexicon("plain", {}, with_spans=True)
     assert spoken == "plain"
@@ -60,7 +60,7 @@ def test_apply_lexicon_spans_without_a_lexicon_are_identity():
 
 
 def test_apply_lexicon_spans_survive_chained_rules():
-    from kokoro_gui.engine.lexicon import apply_lexicon, original_offset
+    from kokoro_hf.engine.lexicon import apply_lexicon, original_offset
 
     text = "use SQL now"
     spoken, spans = apply_lexicon(text, {"SQL": "S Q L", "now": "right now"}, with_spans=True)

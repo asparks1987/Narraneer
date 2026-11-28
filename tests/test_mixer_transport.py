@@ -1,4 +1,4 @@
-"""Tests for kokoro_gui/audio/mixer.py and kokoro_gui/audio/transport.py:
+"""Tests for kokoro_hf/audio/mixer.py and kokoro_hf/audio/transport.py:
 the block-mixing arithmetic and the transport state machine, driven with a
 fake output stream so no audio device is ever opened (same rule as
 conftest.py's `playback` mock)."""
@@ -6,8 +6,8 @@ import numpy as np
 import pytest
 import soundfile as sf
 
-from kokoro_gui.audio import mixer
-from kokoro_gui.audio.transport import ScheduledClip, Transport, render_block_for_test
+from kokoro_hf.audio import mixer
+from kokoro_hf.audio.transport import ScheduledClip, Transport, render_block_for_test
 
 pytest.importorskip("PySide6")
 
@@ -354,7 +354,7 @@ def test_original_monitor_plays_only_the_alt_schedule(tmp_path, make_transport):
 
 
 def test_both_monitor_sums_the_two_at_minus_6_db_each(tmp_path, make_transport):
-    from kokoro_gui.audio.transport import BOTH_GAIN
+    from kokoro_hf.audio.transport import BOTH_GAIN
 
     transport = _dub_and_original(tmp_path, make_transport)
     transport.set_monitor("both")
@@ -405,8 +405,8 @@ def test_the_duration_covers_an_original_longer_than_the_dub(tmp_path, make_tran
 
 
 def _mix_doc(**settings):
-    from kokoro_gui.daw.arrangement import compute_arrangement
-    from kokoro_gui.daw.models import Character, Clip, Document, Run, Track
+    from kokoro_hf.daw.arrangement import compute_arrangement
+    from kokoro_hf.daw.models import Character, Clip, Document, Run, Track
 
     alice, bob = Character.from_preset_dict("Alice", {}), Character.from_preset_dict("Bob", {})
     ta, tb = Track(name="A", character_id=alice.id), Track(name="B", character_id=bob.id, order_index=1)
@@ -416,7 +416,7 @@ def _mix_doc(**settings):
                    settings={"gap_s": 0.0, **settings})
 
     def plan():
-        from kokoro_gui.daw.mixplan import clip_mixes
+        from kokoro_hf.daw.mixplan import clip_mixes
 
         return clip_mixes(doc, compute_arrangement(doc, chars_per_second=10.0))
 
@@ -449,7 +449,7 @@ def test_pan_and_automation_come_from_the_track():
 
 
 def test_auto_crossfade_only_when_the_option_is_on():
-    from kokoro_gui.daw.mixplan import AUTO_CROSSFADE_S
+    from kokoro_hf.daw.mixplan import AUTO_CROSSFADE_S
 
     doc, _ta, _tb, ca, cb, plan = _mix_doc()
     cb.timeline_timestamp = 0.5  # starts inside ca (0..1s)
@@ -466,7 +466,7 @@ def test_auto_crossfade_only_when_the_option_is_on():
 
 
 def test_a_duck_track_is_ducked_and_a_bed_never_feeds_the_sidechain():
-    from kokoro_gui.daw.models import Clip, Run
+    from kokoro_hf.daw.models import Clip, Run
 
     doc, _ta, tb, ca, cb, plan = _mix_doc()
     tb.duck = True
@@ -598,11 +598,11 @@ def test_the_original_dialogue_neither_ducks_nor_is_ducked(tmp_path, make_transp
 
 
 def test_mixdown_matches_the_transport_with_a_ducked_bed(tmp_path, make_transport):
-    from kokoro_gui.daw.arrangement import compute_arrangement
-    from kokoro_gui.daw.beds import playable_segments
-    from kokoro_gui.daw.mixdown import mixdown
-    from kokoro_gui.daw.mixplan import clip_mixes
-    from kokoro_gui.daw.models import Character, Clip, Document, Run, Segment, Track
+    from kokoro_hf.daw.arrangement import compute_arrangement
+    from kokoro_hf.daw.beds import playable_segments
+    from kokoro_hf.daw.mixdown import mixdown
+    from kokoro_hf.daw.mixplan import clip_mixes
+    from kokoro_hf.daw.models import Character, Clip, Document, Run, Segment, Track
 
     rate = DUCK_RATE
     rng = np.random.default_rng(1)

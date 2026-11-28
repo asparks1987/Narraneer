@@ -69,7 +69,7 @@ def test_load_fx_preset_path_traversal_sanitized(engine, tmp_path, monkeypatch):
 # -- FX value types and the impulse-response store (grill Q31) -------------
 
 def test_fx_filter_accepts_a_string_ir_name_and_numbers():
-    from kokoro_gui.engine.presets import filter_fx_preset_values
+    from kokoro_hf.engine.presets import filter_fx_preset_values
 
     data = {"convolution_ir": "Hall", "convolution_mix": 0.4, "reverb_enabled": True, "gain_db": 3,
             "out_dir": "/etc"}
@@ -78,7 +78,7 @@ def test_fx_filter_accepts_a_string_ir_name_and_numbers():
 
 
 def test_fx_filter_drops_wrong_types():
-    from kokoro_gui.engine.presets import filter_fx_preset_values
+    from kokoro_hf.engine.presets import filter_fx_preset_values
 
     data = {"convolution_ir": ["../../etc/passwd"], "convolution_mix": "0.5",
             "reverb_room_size": {"x": 1}, "gain_db": None}
@@ -100,7 +100,7 @@ def _wav(path, value=1.0):
 def test_resolve_ir_prefers_the_project_copy_then_the_global_store(tmp_path, monkeypatch):
     import os
 
-    from kokoro_gui.engine.presets import list_ir_names, resolve_ir
+    from kokoro_hf.engine.presets import list_ir_names, resolve_ir
 
     monkeypatch.chdir(tmp_path)
     project_dir = tmp_path / "project"
@@ -122,7 +122,7 @@ def test_resolve_ir_prefers_the_project_copy_then_the_global_store(tmp_path, mon
 def test_resolve_ir_sanitises_the_name_with_basename(tmp_path, monkeypatch):
     import os
 
-    from kokoro_gui.engine.presets import resolve_ir
+    from kokoro_hf.engine.presets import resolve_ir
 
     monkeypatch.chdir(tmp_path)
     _wav(tmp_path / "presets" / "fx" / "secret.wav")
@@ -134,7 +134,7 @@ def test_resolve_ir_sanitises_the_name_with_basename(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("name", ["hall\x00x", "Ha\nll", "a\tb", "a?b", "a*b", 'a"b', "a|b", "a<b", "a:b", "."])
 def test_an_ir_name_with_an_unsafe_character_is_rejected(tmp_path, monkeypatch, name):
-    from kokoro_gui.engine.presets import ir_safe_name, list_ir_names, resolve_ir
+    from kokoro_hf.engine.presets import ir_safe_name, list_ir_names, resolve_ir
 
     monkeypatch.chdir(tmp_path)
     _wav(tmp_path / "presets" / "fx" / "ir" / "Hall.wav")
@@ -145,7 +145,7 @@ def test_an_ir_name_with_an_unsafe_character_is_rejected(tmp_path, monkeypatch, 
 
 
 def test_list_ir_names_leaves_out_a_file_whose_name_is_unsafe(tmp_path, monkeypatch):
-    from kokoro_gui.engine.presets import list_ir_names
+    from kokoro_hf.engine.presets import list_ir_names
 
     monkeypatch.chdir(tmp_path)
     _wav(tmp_path / "presets" / "fx" / "ir" / "Hall.wav")

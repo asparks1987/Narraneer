@@ -12,8 +12,8 @@ import numpy as np
 import pytest
 import soundfile as sf
 
-from kokoro_gui.daw import fit
-from kokoro_gui.engines.base import EngineCapabilities
+from kokoro_hf.daw import fit
+from kokoro_hf.engines.base import EngineCapabilities
 
 RATE = 8000
 
@@ -213,8 +213,8 @@ def test_the_header_button_shows_with_a_target_and_runs_fit_all(qt_app, monkeypa
 
 
 def test_audio8_has_no_speed_control_and_kokoro_does():
-    from kokoro_gui.engines.audio8_tts import Audio8BackendAdapter
-    from kokoro_gui.engines.kokoro import KokoroBackendAdapter
+    from kokoro_hf.engines.audio8_tts import Audio8BackendAdapter
+    from kokoro_hf.engines.kokoro import KokoroBackendAdapter
 
     assert Audio8BackendAdapter.capabilities.supports_speed is False
     assert KokoroBackendAdapter.capabilities.supports_speed is True
@@ -243,7 +243,7 @@ def test_a_dirty_clip_whose_text_reads_past_its_target_is_wave_underlined(qt_app
 
 
 def test_reading_rate_learns_the_pace_from_generated_clips(qt_app):
-    from kokoro_gui.daw.models import Segment
+    from kokoro_hf.daw.models import Segment
 
     generated = _clip(qt_app, "x" * 40, 99.0)
     generated.segments = [Segment(text="x" * 40, audio_path="a.wav", duration=2.0)]
@@ -269,7 +269,7 @@ def test_fit_all_of_many_stretch_fits_does_not_recurse(qt_app, monkeypatch):
     them in one "Fit all over slot" run one after another, not nested."""
     from types import SimpleNamespace
 
-    from kokoro_gui.daw.models import Clip, Run
+    from kokoro_hf.daw.models import Clip, Run
 
     document = qt_app.document
     character = document.characters[0]

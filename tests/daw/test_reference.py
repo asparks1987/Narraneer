@@ -1,11 +1,11 @@
-"""Tests for kokoro_gui/daw/reference.py: the source track setting, a clip's
+"""Tests for kokoro_hf/daw/reference.py: the source track setting, a clip's
 reference range and the per-clip slices the transport's alt schedule plays
 (phase 5 D5)."""
 import pytest
 
-from kokoro_gui.daw.arrangement import Arrangement, PlacedClip
-from kokoro_gui.daw.models import Clip
-from kokoro_gui.daw.reference import reference_range, reference_slices, source_track_settings
+from kokoro_hf.daw.arrangement import Arrangement, PlacedClip
+from kokoro_hf.daw.models import Clip
+from kokoro_hf.daw.reference import reference_range, reference_slices, source_track_settings
 
 
 def test_source_track_settings_normalises_or_rejects():

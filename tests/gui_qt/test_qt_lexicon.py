@@ -4,7 +4,7 @@ import json
 
 
 def test_add_rule_updates_settings_and_saves_eagerly(qt_app):
-    import kokoro_gui.qt.app as qt_app_module
+    import kokoro_hf.qt.app as qt_app_module
     qt_app.lexicon_dock.orig_edit.setText("API")
     qt_app.lexicon_dock.replace_edit.setText("A P I")
     qt_app.lexicon_dock.add_rule()

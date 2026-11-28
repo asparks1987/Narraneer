@@ -3,15 +3,15 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Install KokoroGUI and make an audiobook</title>
-  <meta name="description" content="Install KokoroGUI on Windows, set up a private Audio8 renderer, and turn an EPUB into an audiobook.">
+  <title>Install KokoroHF and make an audiobook</title>
+  <meta name="description" content="Install KokoroHF on Windows, set up a private Audio8 renderer, and turn an EPUB into an audiobook.">
   <link rel="canonical" href="https://asparks1987.github.io/KokoroHF/install.html">
   <link rel="stylesheet" href="assets/site.css">
 </head>
 <body>
 <header>
   <nav class="wrap" aria-label="Site">
-    <a href="index.html">KokoroGUI</a>
+    <a href="index.html">KokoroHF</a>
     <a href="settings.html">Settings reference</a>
     <a href="https://github.com/asparks1987/KokoroHF">GitHub</a>
   </nav>
@@ -19,17 +19,17 @@
 <main class="wrap">
   <section>
     <div class="sec-head">
-      <h1>Install KokoroGUI on Windows</h1>
+      <h1>Install KokoroHF on Windows</h1>
       <p>Windows 11 x64 beta. The installer bundles Python, eSpeak NG, and the desktop dependencies.</p>
     </div>
     <p>
-      <a class="btn btn-primary" href="https://github.com/asparks1987/KokoroHF/releases/download/v4.0.1/KokoroGUI-4.0.1-win-x64.msi">Download KokoroGUI 4.0.1</a>
-      <a class="btn btn-ghost" href="https://github.com/asparks1987/KokoroHF/releases/tag/v4.0.1">Release and checksum</a>
+      <a class="btn btn-primary" href="https://github.com/asparks1987/KokoroHF/releases/download/v4.0.2/KokoroHF-4.0.2-win-x64.msi">Download KokoroHF 4.0.2</a>
+      <a class="btn btn-ghost" href="https://github.com/asparks1987/KokoroHF/releases/tag/v4.0.2">Release and checksum</a>
     </p>
     <p>This beta is unsigned. Windows may display an unknown publisher notice. Compare the
       <code>Hash</code> from the PowerShell command below with the checksum on the same release before installing.</p>
-    <div class="code-block"><pre>Get-FileHash "$env:USERPROFILE\Downloads\KokoroGUI-4.0.1-win-x64.msi" -Algorithm SHA256</pre></div>
-    <p>Run the MSI and select <strong>Finish</strong> to open KokoroGUI setup.
+    <div class="code-block"><pre>Get-FileHash "$env:USERPROFILE\Downloads\KokoroHF-4.0.2-win-x64.msi" -Algorithm SHA256</pre></div>
+    <p>Run the MSI and select <strong>Finish</strong> to open KokoroHF setup.
       The desktop files install offline. Internet access is needed for cloud setup and first-time model downloads.
       For macOS, Linux, or local CUDA, use the <a class="link" href="index.html#install">source install</a>.</p>
   </section>
@@ -38,8 +38,8 @@
     <ol>
       <li>Sign in to Hugging Face and create an <a href="https://huggingface.co/settings/tokens">access token</a>
         that can read and write Spaces in your personal account. Its permissions must cover creating a new Space.</li>
-      <li>Paste it into the KokoroGUI setup dialog and choose <strong>Set up Space</strong>.
-        The default name is <code>kokorogui-render</code>. If the name is already in use by another app,
+      <li>Paste it into the KokoroHF setup dialog and choose <strong>Set up Space</strong>.
+        The default name is <code>kokorohf-render</code>. If the name is already in use by another app,
         enter a different name.</li>
       <li>Wait for the build and health check to finish. You can select <strong>Continue locally</strong>
         and return to <strong>Options → Hugging Face Space</strong> later. <strong>Disconnect</strong>
@@ -63,7 +63,7 @@
       <li>Save the <code>.tbaw</code> project and choose <strong>File → Export</strong> for a playable file.</li>
     </ol>
     <p>If you reach the ZeroGPU quota, save the project and generate again after the quota resets.
-      KokoroGUI reuses completed segments. For local rendering, choose
+      KokoroHF reuses completed segments. For local rendering, choose
       <strong>Options → Settings → Performance → Audio8 → Render Location → Local</strong>.</p>
   </section>
   <section>
@@ -71,8 +71,9 @@
     <p><strong>Token rejected.</strong> Create a new token with Space write access in your own account.</p>
     <p><strong>Space build is delayed or fails.</strong> Open your Space on Hugging Face to see its status
       and build logs. Retry from <strong>Options → Hugging Face Space</strong>.</p>
-    <p><strong>Windows files and projects.</strong> KokoroGUI’s local app data is under
-      <code>%LOCALAPPDATA%\KokoroGUI</code>. Keep copies of any important <code>.tbaw</code> projects
+    <p><strong>Windows files and projects.</strong> New installations store app data under
+      <code>%LOCALAPPDATA%\KokoroHF</code>. If you upgrade from 4.0.1, KokoroHF continues to use
+      your existing profile, saved credentials, and renderer. Keep copies of any important <code>.tbaw</code> projects
       in a folder you back up regularly.</p>
     <p>KokoroHF is based on <a href="https://github.com/CoffeeMethod/KokoroGUI">CoffeeMethod’s KokoroGUI</a>.</p>
   </section>

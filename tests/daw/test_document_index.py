@@ -1,5 +1,5 @@
 """`DocumentIndex` against the run walks it replaced
-(kokoro_gui/daw/derived.py, Claude/old/PLAN_performance.md).
+(kokoro_hf/daw/derived.py, Claude/old/PLAN_performance.md).
 
 A random sequence of edits, character assignments, undo commands, undo and
 redo, with every lookup compared to a linear walk over the runs after each
@@ -10,8 +10,8 @@ import random
 
 import pytest
 
-from kokoro_gui.daw.models import Character, Document
-from kokoro_gui.daw.undo import AssignCharacterCommand, TextEditCommand
+from kokoro_hf.daw.models import Character, Document
+from kokoro_hf.daw.undo import AssignCharacterCommand, TextEditCommand
 
 
 def _walk_covering(doc, position):
@@ -92,7 +92,7 @@ def test_index_matches_the_run_walk_through_random_edits(seed):
 def test_an_append_to_the_clip_list_without_an_attribute_set_still_reaches_the_index():
     """The index keys on the lists' identity and length too, so an
     in-place append nobody reported is still seen."""
-    from kokoro_gui.daw.models import Clip
+    from kokoro_hf.daw.models import Clip
 
     doc = Document.from_plain_text("hello")
     doc.index()

@@ -155,12 +155,13 @@ Write-Host 'Installing hash-locked Windows wheels into the app-private runtime.'
 Invoke-Checked $python @('-I', '-B', '-m', 'pip', 'install', '--disable-pip-version-check', '--no-warn-script-location',
     '--no-compile', '--no-deps', '--require-hashes', '--only-binary=:all:', '-r', $requirements)
 Invoke-Checked $python @('-I', '-B', '-m', 'pip', 'check')
-foreach ($path in @('main.py', 'playback.py', 'kokoro_engine.py', 'LICENSE', 'presets\Default.json', 'deploy\zerogpu\app.py',
+foreach ($path in @('main.py', 'playback.py', 'kokoro_engine.py', 'kokoro_gui\__init__.py',
+    'LICENSE', 'presets\Default.json', 'deploy\zerogpu\app.py',
     'deploy\zerogpu\audio8_worker.py', 'deploy\zerogpu\README.md',
     'deploy\zerogpu\requirements.txt', 'deploy\zerogpu\packages.txt')) {
     Copy-ApprovedFile $path
 }
-$packageDirectory = Join-Path $PSScriptRoot 'kokoro_gui'
+$packageDirectory = Join-Path $PSScriptRoot 'kokoro_hf'
 foreach ($source in (Get-ChildItem -LiteralPath $packageDirectory -Recurse -File | Where-Object Extension -In '.py', '.svg')) {
     Copy-ApprovedFile ([IO.Path]::GetRelativePath($PSScriptRoot, $source.FullName))
 }
@@ -205,11 +206,11 @@ try {
     } finally {
         $writer.Dispose()
     }
-    $name = "KokoroGUI-$Version-win-x64.msi"
+    $name = "KokoroHF-$Version-win-x64.msi"
     $msi = Join-Path $build $name
     Invoke-Checked $wix @('build', '-arch', 'x64', '-ext', 'WixToolset.UI.wixext',
         '-d', "Version=$Version", '-d', "Stage=$stage", '-d', "LicenseRtf=$(Join-Path $pack 'License.rtf')",
-        '-o', $msi, (Join-Path $pack 'KokoroGUI.wxs'), $fragment)
+        '-o', $msi, (Join-Path $pack 'KokoroHF.wxs'), $fragment)
 } finally {
     $env:DOTNET_ROLL_FORWARD = $previousRollForward
     Pop-Location

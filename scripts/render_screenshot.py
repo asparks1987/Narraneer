@@ -52,13 +52,13 @@ def build_app(workdir: str, theme_name: str, workspace: str, subproject: bool = 
     from tests.conftest import StubEngine  # noqa: E402
 
     import kokoro_engine
-    import kokoro_gui.qt.app as qt_app_module  # noqa: E402
+    import kokoro_hf.qt.app as qt_app_module  # noqa: E402
     from PySide6.QtWidgets import QApplication  # noqa: E402
 
-    from kokoro_gui.daw.dirty import (  # noqa: E402
+    from kokoro_hf.daw.dirty import (  # noqa: E402
         build_segments_from_results, compute_expected_cache_hash, predict_segment_texts, spoken_text,
     )
-    from kokoro_gui.daw.models import DEFAULT_HIGHLIGHT_PALETTE, Character, Track  # noqa: E402
+    from kokoro_hf.daw.models import DEFAULT_HIGHLIGHT_PALETTE, Character, Track  # noqa: E402
 
     os.chdir(workdir)
     qt_app_module.CONFIG_FILE = os.path.join(workdir, "config_qt.json")
@@ -67,7 +67,7 @@ def build_app(workdir: str, theme_name: str, workspace: str, subproject: bool = 
     qt_app_module.DOCUMENT_FILE = os.path.join(workdir, "document.json")
     kokoro_engine.KokoroEngine = StubEngine
     # The video dock stays a stub: no QtMultimedia in a headless run.
-    from kokoro_gui.qt.docks import video_dock  # noqa: E402
+    from kokoro_hf.qt.docks import video_dock  # noqa: E402
 
     video_dock.PLAYER_ENABLED = False
     os.makedirs(qt_app_module.FX_PRESETS_DIR, exist_ok=True)
@@ -75,7 +75,7 @@ def build_app(workdir: str, theme_name: str, workspace: str, subproject: bool = 
         f.write('{"delay_enabled": true, "delay_time": 0.3, "delay_feedback": 0.3, "delay_mix": 0.4}')
 
     qapp = QApplication.instance() or QApplication(sys.argv)
-    from kokoro_gui.qt import settings as qt_settings  # noqa: E402
+    from kokoro_hf.qt import settings as qt_settings  # noqa: E402
 
     settings = qt_settings.load_settings(qt_app_module.CONFIG_FILE)
     settings["theme"] = theme_name
@@ -153,7 +153,7 @@ def main() -> None:
     width, height = (int(v) for v in args.size.lower().split("x"))
 
     out = os.path.abspath(args.out)
-    workdir = tempfile.mkdtemp(prefix="kokorogui_shot_")
+    workdir = tempfile.mkdtemp(prefix="kokorohf_shot_")
     qapp, app = build_app(workdir, args.theme, args.workspace, args.subproject, args.details)
     app.resize(width, height)
     app.workspaces.apply_default(args.workspace)

@@ -1,14 +1,14 @@
-"""Tests for the engine backend abstraction (kokoro_gui/engines/) -
+"""Tests for the engine backend abstraction (kokoro_hf/engines/) -
 PLAN_qt_and_engine_abstraction.md workstream 1."""
 import asyncio
 from unittest.mock import MagicMock
 
 import pytest
 
-from kokoro_gui.engines import registry
-from kokoro_gui.engines.base import ConfigField, EngineCapabilities, VoiceInfo
-from kokoro_gui.engines.dummy import DummyBackendAdapter, DummyEngine
-from kokoro_gui.engines.kokoro import LANGUAGES, VOICE_DB, KokoroBackendAdapter, OUTPUT_FORMAT_CHOICES
+from kokoro_hf.engines import registry
+from kokoro_hf.engines.base import ConfigField, EngineCapabilities, VoiceInfo
+from kokoro_hf.engines.dummy import DummyBackendAdapter, DummyEngine
+from kokoro_hf.engines.kokoro import LANGUAGES, VOICE_DB, KokoroBackendAdapter, OUTPUT_FORMAT_CHOICES
 
 
 def test_kokoro_registered_by_default():
@@ -170,7 +170,7 @@ def test_the_other_engines_load_without_the_kokoro_package():
 
     code = (
         "import sys; sys.modules['kokoro'] = None; "
-        "from kokoro_gui.engines import registry; "
+        "from kokoro_hf.engines import registry; "
         "print(registry.list_engines(), registry.list_all_engines(), "
         "'kokoro' in (registry.unavailable_reason('kokoro') or ''))"
     )
@@ -187,7 +187,7 @@ def test_the_engine_package_imports_without_kokoro():
     import sys
     from pathlib import Path
 
-    code = "import kokoro_gui.engine, sys; print('kokoro' in sys.modules, 'kokoro_engine' in sys.modules)"
+    code = "import kokoro_hf.engine, sys; print('kokoro' in sys.modules, 'kokoro_engine' in sys.modules)"
     result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
                             cwd=str(Path(__file__).resolve().parent.parent))
     assert result.returncode == 0, result.stderr
@@ -214,8 +214,8 @@ def test_a_shared_model_is_called_one_at_a_time():
 
     import numpy as np
 
-    from kokoro_gui.engine.runner import EngineRunner, ModelBase
-    from kokoro_gui.engines.base import Synthesis
+    from kokoro_hf.engine.runner import EngineRunner, ModelBase
+    from kokoro_hf.engines.base import Synthesis
 
     class Slow(ModelBase):
         engine_id = "slow"
@@ -248,7 +248,7 @@ def test_a_shared_model_is_called_one_at_a_time():
 
 
 def test_a_missing_engine_says_it_isnt_installed():
-    from kokoro_gui.engines.missing import MissingBackend, MissingEngineError
+    from kokoro_hf.engines.missing import MissingBackend, MissingEngineError
 
     registry.mark_unavailable("gone", "Gone TTS", "ImportError: No module named 'gone'")
     try:

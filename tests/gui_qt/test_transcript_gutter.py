@@ -1,10 +1,10 @@
-"""Tests for kokoro_gui/qt/transcript_editor.py's TranscriptGutter (TE3) -
+"""Tests for kokoro_hf/qt/transcript_editor.py's TranscriptGutter (TE3) -
 the left gutter's "Character: X" labels, change-only painting, and
 click-to-reassign picker."""
 from PySide6.QtGui import QPaintEvent
 
-from kokoro_gui.daw.models import Character
-from kokoro_gui.qt.transcript_editor import GUTTER_WIDTH_PX
+from kokoro_hf.daw.models import Character
+from kokoro_hf.qt.transcript_editor import GUTTER_WIDTH_PX
 
 
 def _editor(qt_app):

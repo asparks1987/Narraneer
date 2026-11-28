@@ -3,14 +3,14 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>KokoroGUI settings reference · TTS editor manual</title>
-<meta name="description" content="Every setting in the KokoroGUI text to speech editor and what it does: project, clip and character scopes, the timeline and mixer, export, characters, audio FX, voice mixing and voice cloning." />
+<title>KokoroHF settings reference · TTS editor manual</title>
+<meta name="description" content="Every setting in the KokoroHF text to speech editor and what it does: project, clip and character scopes, the timeline and mixer, export, characters, audio FX, voice mixing and voice cloning." />
 <meta name="robots" content="index, follow, max-image-preview:large" />
 <link rel="canonical" href="https://asparks1987.github.io/KokoroHF/settings.html" />
 <meta name="theme-color" content="#1e1f22" />
-<meta property="og:site_name" content="KokoroGUI" />
-<meta property="og:title" content="KokoroGUI settings reference · TTS editor manual" />
-<meta property="og:description" content="Every setting in the KokoroGUI text to speech editor and what it does: project, clip and character scopes, the timeline and mixer, export, characters, audio FX, voice mixing and voice cloning." />
+<meta property="og:site_name" content="KokoroHF" />
+<meta property="og:title" content="KokoroHF settings reference · TTS editor manual" />
+<meta property="og:description" content="Every setting in the KokoroHF text to speech editor and what it does: project, clip and character scopes, the timeline and mixer, export, characters, audio FX, voice mixing and voice cloning." />
 <meta property="og:type" content="article" />
 <meta property="og:url" content="https://asparks1987.github.io/KokoroHF/settings.html" />
 <meta property="og:image" content="https://asparks1987.github.io/KokoroHF/assets/shell_dark.png" />
@@ -23,7 +23,7 @@
     {
       "@type": "ListItem",
       "position": 1,
-      "name": "KokoroGUI",
+      "name": "KokoroHF",
       "item": "https://asparks1987.github.io/KokoroHF/"
     },
     {
@@ -53,7 +53,7 @@
         <g fill="var(--c2)"><rect x="12" y="41" width="4" height="8" rx="2"/><rect x="19" y="36" width="4" height="18" rx="2"/><rect x="26" y="39" width="4" height="12" rx="2"/></g>
         <g fill="var(--c3)"><rect x="33" y="34" width="4" height="22" rx="2"/><rect x="40" y="39" width="4" height="12" rx="2"/><rect x="47" y="42" width="4" height="6" rx="2"/></g>
       </svg>
-      <span class="brand-word">KokoroGUI<span class="ver">TBAW · 4.0 beta</span></span>
+      <span class="brand-word">KokoroHF<span class="ver">TBAW · 4.0 beta</span></span>
     </a>
     <div class="navlinks">
       <a href="index.html#workflows">Workflows</a>
@@ -226,7 +226,7 @@
             <tr><td>Parallel threads <span class="engine-note">per engine</span></td><td>Kokoro: 1-32. Each thread runs its own pipeline, so more threads generate more pieces at once. Audio8: up to the machine's logical CPU count for queueing, preprocessing, file I/O and post-processing.</td></tr>
             <tr><td>Concurrent GPU jobs <span class="engine-note">Audio8 only</span></td><td>Uses 1-4 independent CUDA model replicas so compatible Audio8 jobs can run concurrently without sharing the model's mutable generation cache. More replicas use more VRAM.</td></tr>
             <tr><td>GPU batch size <span class="engine-note">Audio8 only</span></td><td>Generates this many compatible pieces in one model call. Batching can improve GPU utilization without changing the model or sampling settings, but increases temporary VRAM use. The default is 1 because single-item Flash/Efficient Attention is faster on some consumer GPUs; benchmark higher values before using them for a long book.</td></tr>
-            <tr><td>Render location <span class="engine-note">Audio8 only</span></td><td>Local uses the configured device. Hugging Face ZeroGPU sends segment text and the saved reference WAV and transcript to your private <code>kokorogui-render</code> Space using <code>hf auth login</code>. Run <code>setup-free-renderer.bat --existing</code> to update an existing Space with the Audio8 worker.</td></tr>
+            <tr><td>Render location <span class="engine-note">Audio8 only</span></td><td>Local uses the configured device. Hugging Face ZeroGPU sends segment text and the saved reference WAV and transcript to the private Space configured under <strong>Options → Hugging Face Space</strong>. The default Space name is <code>kokorohf-render</code>.</td></tr>
             <tr><td>ZeroGPU batch size <span class="engine-note">Audio8 only</span></td><td>Groups up to 16 compatible pieces into each Space request (default 4). If the GPU quota runs out, generate again after it resets to reuse segments already saved to the project or segment cache.</td></tr>
             <tr><td>Enable segment cache</td><td>For whole-document and JIT generation: keeps each generated piece under <code>cache/</code>, keyed by a hash of what produced it, so a re-run with the same text and settings skips it. Clips don't need it: each clip's audio is written once into the project, under a name made from the same hash.</td></tr>
             <tr><td>Cache reference encoding <span class="engine-note">Audio8 only</span></td><td>A second, separate cache that stores the model's encoded reference audio, keyed by the reference file's contents. Repeated segments against the same Reference skip re-running the audio encoder, independent of the segment cache above.</td></tr>
@@ -596,7 +596,7 @@
       <h2><span class="idx">Options menu</span>Force refresh</h2>
       <div class="prose reveal">
         <p>The Transcript and Timeline panels remember what they worked out about each clip (whether it's stale, where it sits, how its audio is post-processed, its waveform) and only work it out again when something that clip depends on changes. Force refresh throws all of that away and rebuilds it from the project and the files on disk.</p>
-        <p>You shouldn't need it. It's there for a panel that looks out of date, and for files changed in another program while KokoroGUI kept focus: a segment file deleted by hand is otherwise noticed when the window becomes active again, or after the next Generate, Open, Save or import.</p>
+        <p>You shouldn't need it. It's there for a panel that looks out of date, and for files changed in another program while KokoroHF kept focus: a segment file deleted by hand is otherwise noticed when the window becomes active again, or after the next Generate, Open, Save or import.</p>
       </div>
     </div>
   </section>
@@ -614,7 +614,7 @@
         <g fill="var(--c2)"><rect x="12" y="41" width="4" height="8" rx="2"/><rect x="19" y="36" width="4" height="18" rx="2"/><rect x="26" y="39" width="4" height="12" rx="2"/></g>
         <g fill="var(--c3)"><rect x="33" y="34" width="4" height="22" rx="2"/><rect x="40" y="39" width="4" height="12" rx="2"/><rect x="47" y="42" width="4" height="6" rx="2"/></g>
       </svg>
-          <span class="brand-word">KokoroGUI</span>
+          <span class="brand-word">KokoroHF</span>
         </a>
         <p class="blurb">A text-based audio workflow. Write the transcript, cast the characters, and the audio follows the text. Not affiliated with the Kokoro or Audio8 model authors.</p>
       </div>
@@ -646,7 +646,7 @@
       </div>
     </div>
     <div class="bottom">
-      <span>Apache-2.0 · KokoroGUI 4.0 beta</span>
+      <span>Apache-2.0 · KokoroHF 4.0 beta</span>
       <span>Kokoro by hexgrad · Audio8 models by Audio8 · Pedalboard by Spotify</span>
     </div>
   </div>

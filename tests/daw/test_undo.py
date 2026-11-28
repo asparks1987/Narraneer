@@ -1,4 +1,4 @@
-"""Tests for kokoro_gui/daw/undo.py - the plain-Python Command/UndoStack
+"""Tests for kokoro_hf/daw/undo.py - the plain-Python Command/UndoStack
 pair behind item 4 ("Undo/redo") of the DAW-for-text redesign's
 remaining-work roadmap. Mirrors tests/daw/test_assign_character.py's
 fixtures/conventions - no Qt, no QT_QPA_PLATFORM needed.
@@ -7,12 +7,12 @@ Per Claude/PLAN_text_editor_redesign.md, `TextEditCommand` here models the
 custom-stack's one remaining text-mutation use (the sub-range TTS replace
 button - a programmatic, non-typing text replacement), not interactive
 typing, which now rides the real GUI's native QTextDocument undo instead
-(see kokoro_gui/qt/transcript_editor.py)."""
+(see kokoro_hf/qt/transcript_editor.py)."""
 import json
 
-from kokoro_gui.daw.models import Character, Clip, Document, Run, Track
-from kokoro_gui.daw.serialization import document_from_dict, document_to_dict, load_document, save_document
-from kokoro_gui.daw.undo import AssignCharacterCommand, SetClipFxCommand, TextEditCommand, UndoStack
+from kokoro_hf.daw.models import Character, Clip, Document, Run, Track
+from kokoro_hf.daw.serialization import document_from_dict, document_to_dict, load_document, save_document
+from kokoro_hf.daw.undo import AssignCharacterCommand, SetClipFxCommand, TextEditCommand, UndoStack
 
 
 def _document_with_characters(text="0123456789ABCDEFGHIJ"):
@@ -388,7 +388,7 @@ def test_save_and_load_document_round_trip_excludes_undo_stack(tmp_path):
 # ---------------------------------------------------------------------------
 
 def test_set_field_command_sets_and_restores_a_clip_field():
-    from kokoro_gui.daw.undo import SetFieldCommand
+    from kokoro_hf.daw.undo import SetFieldCommand
 
     doc, alice, _ = _document_with_characters()
     doc.undo_stack.push(AssignCharacterCommand(0, 5, alice.id))
@@ -403,7 +403,7 @@ def test_set_field_command_sets_and_restores_a_clip_field():
 
 
 def test_set_field_command_with_key_adds_and_removes_a_dict_entry():
-    from kokoro_gui.daw.undo import SetFieldCommand
+    from kokoro_hf.daw.undo import SetFieldCommand
 
     doc, _, _ = _document_with_characters()
     doc.undo_stack.push(SetFieldCommand("document", None, "settings", 0.5, key="gap_s"))
@@ -419,7 +419,7 @@ def test_set_field_command_with_key_adds_and_removes_a_dict_entry():
 
 
 def test_set_field_command_copies_list_values():
-    from kokoro_gui.daw.undo import SetFieldCommand
+    from kokoro_hf.daw.undo import SetFieldCommand
 
     doc, _, _ = _document_with_characters()
     track = doc.tracks[0]
@@ -441,8 +441,8 @@ def test_assign_character_command_sets_clip_fields_on_redo_too():
 
 
 def test_set_active_take_swaps_segments_and_undoes():
-    from kokoro_gui.daw.models import Segment
-    from kokoro_gui.daw.undo import DeleteTakeCommand, SetActiveTakeCommand
+    from kokoro_hf.daw.models import Segment
+    from kokoro_hf.daw.undo import DeleteTakeCommand, SetActiveTakeCommand
 
     doc, alice, _ = _document_with_characters()
     doc.undo_stack.push(AssignCharacterCommand(0, 5, alice.id))

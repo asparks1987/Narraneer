@@ -1,4 +1,4 @@
-"""Tests for the File menu / project lifecycle and kokoro_gui/qt/project.py:
+"""Tests for the File menu / project lifecycle and kokoro_hf/qt/project.py:
 the `.tbaw` bundle (Claude/old/PLAN_tbaw_bundle.md, grill TB1-TB15)."""
 import json
 import os
@@ -8,9 +8,9 @@ import zipfile
 import pytest
 from PySide6.QtGui import QTextCursor
 
-from kokoro_gui.daw.dirty import build_segments_from_results
-from kokoro_gui.daw.models import Character, Clip, Document, Run, Segment
-from kokoro_gui.qt import project as project_io
+from kokoro_hf.daw.dirty import build_segments_from_results
+from kokoro_hf.daw.models import Character, Clip, Document, Run, Segment
+from kokoro_hf.qt import project as project_io
 
 
 def _type(editor, text):
@@ -85,7 +85,7 @@ def test_clear_recent_empties_list_but_keeps_last_project(tmp_path):
 
 
 def test_new_document_seeds_linked_characters_from_the_library(tmp_path):
-    from kokoro_gui.daw.library import CharacterLibrary
+    from kokoro_hf.daw.library import CharacterLibrary
 
     library = CharacterLibrary(str(tmp_path / "characters"))
     alice_id = library.save(Character.from_preset_dict("Alice", {"voice": "af_heart"}))
@@ -100,8 +100,8 @@ def test_new_document_seeds_linked_characters_from_the_library(tmp_path):
 
 
 def test_new_document_with_an_empty_library_gets_one_local_default(tmp_path):
-    from kokoro_gui.daw.library import CharacterLibrary
-    from kokoro_gui.daw.migration import DEFAULT_CHARACTER_NAME
+    from kokoro_hf.daw.library import CharacterLibrary
+    from kokoro_hf.daw.migration import DEFAULT_CHARACTER_NAME
 
     fresh = project_io.new_document_from(CharacterLibrary(str(tmp_path / "characters")), {"voice": "af_bella"})
 
@@ -172,9 +172,9 @@ def test_bundle_layout_per_engine_is_pinned(tmp_path, isolated_dirs, monkeypatch
     every user's bundle."""
     import importlib.metadata
 
-    from kokoro_gui.engines import audio8_tts
-    from kokoro_gui.engines.audio8_tts import Audio8BackendAdapter, Audio8Engine
-    from kokoro_gui.engines.kokoro import KokoroBackendAdapter
+    from kokoro_hf.engines import audio8_tts
+    from kokoro_hf.engines.audio8_tts import Audio8BackendAdapter, Audio8Engine
+    from kokoro_hf.engines.kokoro import KokoroBackendAdapter
     from tests.conftest import StubEngine
 
     real_version = importlib.metadata.version
@@ -291,7 +291,7 @@ def test_bundle_carries_named_impulse_responses_project_copy_first(tmp_path, iso
     assert manifest["assets"]["fx/ir/Stage.wav"].startswith("sha256:")
 
     # Opened elsewhere, the bundled IR resolves from the new project dir.
-    from kokoro_gui.engine.presets import resolve_ir
+    from kokoro_hf.engine.presets import resolve_ir
 
     info = project_io.inspect_bundle(path)
     other_dir = str(tmp_path / "other")
@@ -301,7 +301,7 @@ def test_bundle_carries_named_impulse_responses_project_copy_first(tmp_path, iso
 
 
 def test_save_bundles_the_ir_the_project_fx_names(qt_app, tmp_path):
-    import kokoro_gui.qt.app as qt_app_module
+    import kokoro_hf.qt.app as qt_app_module
 
     _write_ir(os.path.join(qt_app_module.FX_PRESETS_DIR, "ir", "Hall.wav"))
     qt_app.fx_dock.refresh_presets()
@@ -663,7 +663,7 @@ def _document_with_recording(project_dir, tmp_path):
     import numpy as np
     import soundfile as sf
 
-    from kokoro_gui.daw import imported as imported_text
+    from kokoro_hf.daw import imported as imported_text
 
     src = tmp_path / "interview.wav"
     sf.write(str(src), np.full(8000, 0.1, dtype=np.float32), 8000)
@@ -1018,7 +1018,7 @@ def _manifest(**overrides):
 def test_open_rejects_newer_version_and_unknown_requires_by_name(tmp_path, isolated_dirs):
     newer = str(tmp_path / "newer.tbaw")
     _write_bundle(newer, _manifest(version=2))
-    with pytest.raises(project_io.ProjectError, match="newer KokoroGUI"):
+    with pytest.raises(project_io.ProjectError, match="newer KokoroHF"):
         project_io.inspect_bundle(newer)
 
     needs = str(tmp_path / "needs.tbaw")
@@ -1237,8 +1237,8 @@ def test_project_summary_reads_only_the_manifest_and_still_summarises_json(tmp_p
 
 
 def test_fourth_backend_engine_version_reaches_keys_and_manifest(tmp_path, isolated_dirs):
-    from kokoro_gui.engine.caching import segment_key
-    from kokoro_gui.engines.base import BackendHooksMixin, EngineCapabilities
+    from kokoro_hf.engine.caching import segment_key
+    from kokoro_hf.engines.base import BackendHooksMixin, EngineCapabilities
 
     class FourthBackend(BackendHooksMixin):
         id = "fourth"
@@ -1297,7 +1297,7 @@ def test_launch_starts_untitled_in_a_locked_project_dir(qt_app):
     assert os.path.isfile(os.path.join(qt_app.project_dir, "document.json"))
     assert project_io.is_locked(qt_app.project_dir)
     assert qt_app.project_dir.startswith(project_io.projects_root())
-    assert qt_app.windowTitle() == "Untitled - KokoroGUI"
+    assert qt_app.windowTitle() == "Untitled - KokoroHF"
 
 
 def test_save_as_then_open_restores_text_and_clips(qt_app, tmp_path):
@@ -1349,12 +1349,12 @@ def test_autosave_writes_the_project_dir_never_the_zip_and_dirty_is_by_digest(qt
     assert (os.path.getsize(path), os.path.getmtime(path)) == stamp
     assert qt_app.is_project_dirty() is True
     assert project_io.read_session(qt_app.project_dir)["dirty"] is True
-    assert qt_app.windowTitle() == "auto* - KokoroGUI"
+    assert qt_app.windowTitle() == "auto* - KokoroHF"
 
     qt_app.save_project()
     qt_app.wait_for_project_io()
     assert qt_app.is_project_dirty() is False
-    assert qt_app.windowTitle() == "auto - KokoroGUI"
+    assert qt_app.windowTitle() == "auto - KokoroHF"
     assert project_io.load_project(path).document.text == "typed later"
 
 
@@ -1395,7 +1395,7 @@ def test_save_as_keeps_project_dir_and_audio_paths(qt_app, tmp_path):
 
 
 def test_regenerate_save_undo_leaves_clip_dirty_rather_than_silent(qt_app, tmp_path):
-    from kokoro_gui.daw.undo import TextEditCommand
+    from kokoro_hf.daw.undo import TextEditCommand
 
     clip = _generated_clip(qt_app, text="hello world")
     old_segment_path = clip.segments[0].audio_path
@@ -1550,7 +1550,7 @@ def test_open_of_a_bundle_with_another_engine_version_is_clean_with_a_status_lin
 
 
 def test_json_project_migrates_to_tbaw_adopting_matching_segments(qt_app, tmp_path):
-    from kokoro_gui.engine.caching import effective_speed
+    from kokoro_hf.engine.caching import effective_speed
 
     # A 4.0-preview project: one clean clip (legacy key, file present), one whose
     # key already disagreed, one whose file is gone.
@@ -1611,7 +1611,7 @@ def test_json_project_in_unwritable_dir_falls_through_to_save_as(qt_app, tmp_pat
 
 
 def test_project_local_asset_shadows_the_global_one(qt_app, tmp_path, monkeypatch):
-    from kokoro_gui.engine import runtime
+    from kokoro_hf.engine import runtime
 
     global_dir = tmp_path / "custom_voices"
     global_dir.mkdir(exist_ok=True)
@@ -1634,7 +1634,7 @@ def test_project_local_asset_shadows_the_global_one(qt_app, tmp_path, monkeypatc
 
 
 def test_bundle_toggles_live_in_the_export_dialog_and_feed_the_clip_config(qt_app, tmp_path):
-    from kokoro_gui.qt.docks.export_dialog import ExportDialog, run_export
+    from kokoro_hf.qt.docks.export_dialog import ExportDialog, run_export
 
     dialog = ExportDialog(qt_app)
     assert dialog.bundle_audio_check.isChecked() is True
@@ -1698,7 +1698,7 @@ def test_new_project_seeds_the_library_and_clears_selection(qt_app):
 
 
 def test_new_project_with_an_empty_library_gets_a_local_default(qt_app):
-    from kokoro_gui.daw.migration import DEFAULT_CHARACTER_NAME
+    from kokoro_hf.daw.migration import DEFAULT_CHARACTER_NAME
 
     assert qt_app.character_library.list() == []
     qt_app.document.characters.append(Character.from_preset_dict("Bob", {}))
@@ -1809,7 +1809,7 @@ def test_a_bundle_with_a_music_bed_requires_imported_and_round_trips_it(tmp_path
     import numpy as np
     import soundfile as sf
 
-    from kokoro_gui.daw.undo import ImportBedCommand
+    from kokoro_hf.daw.undo import ImportBedCommand
 
     project_dir, project_id = project_io.create_project_dir()
     src = str(tmp_path / "theme.wav")
@@ -1941,7 +1941,7 @@ def test_a_carried_entry_is_never_written_twice(tmp_path, isolated_dirs):
     project_dir, project_id = project_io.create_project_dir()
     doc, _seg = _document_with_audio(project_dir)
     doc.characters[0].preset_data["voice"] = "blend"
-    from kokoro_gui.engines.kokoro import KokoroBackendAdapter
+    from kokoro_hf.engines.kokoro import KokoroBackendAdapter
     from tests.conftest import StubEngine
 
     backend = KokoroBackendAdapter(StubEngine())

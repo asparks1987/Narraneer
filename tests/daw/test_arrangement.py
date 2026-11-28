@@ -1,9 +1,9 @@
-"""Tests for kokoro_gui/daw/arrangement.py - where clips sit on the seconds
+"""Tests for kokoro_hf/daw/arrangement.py - where clips sit on the seconds
 axis (UI9/UI11 of Claude/PLAN_ui_shell_redesign.md). Pure Python."""
-from kokoro_gui.daw.arrangement import (
+from kokoro_hf.daw.arrangement import (
     FALLBACK_CHARS_PER_SECOND, compute_arrangement, estimate_duration_s, text_order_predecessor,
 )
-from kokoro_gui.daw.models import Character, Clip, Document, Run, Segment, Track
+from kokoro_hf.daw.models import Character, Clip, Document, Run, Segment, Track
 
 
 def _doc(text, tagged, **kwargs):
@@ -143,7 +143,7 @@ def _two_clips(text, split, **settings):
 
 
 def test_default_gap_between_clips():
-    from kokoro_gui.daw.arrangement import DEFAULT_GAP_S
+    from kokoro_hf.daw.arrangement import DEFAULT_GAP_S
 
     doc, first, second = _two_clips("x" * 10 + " " + "y" * 10, (10, 11))
     arr = compute_arrangement(doc, chars_per_second=10.0)
@@ -184,7 +184,7 @@ def test_first_clip_gets_only_its_own_override():
 
 def _placed(**clips_at):
     """An arrangement from `name=(track_id, start, duration, timestamp, pinned)`."""
-    from kokoro_gui.daw.arrangement import Arrangement, PlacedClip
+    from kokoro_hf.daw.arrangement import Arrangement, PlacedClip
 
     placed, by_name = [], {}
     for name, (track_id, start, duration, timestamp, pinned) in clips_at.items():
@@ -196,7 +196,7 @@ def _placed(**clips_at):
 
 
 def test_overlaps_reports_same_track_intersections_only():
-    from kokoro_gui.daw.arrangement import overlaps
+    from kokoro_hf.daw.arrangement import overlaps
 
     arrangement, c = _placed(
         a=("t1", 0.0, 2.0, None, False),
@@ -209,7 +209,7 @@ def test_overlaps_reports_same_track_intersections_only():
 
 
 def test_overlaps_is_empty_for_a_plain_read_through():
-    from kokoro_gui.daw.arrangement import overlaps
+    from kokoro_hf.daw.arrangement import overlaps
 
     alice = Character.from_preset_dict("Alice", {})
     track = Track(name="A", character_id=alice.id)
@@ -220,7 +220,7 @@ def test_overlaps_is_empty_for_a_plain_read_through():
 
 
 def test_ripple_moves_later_timestamp_clips_and_skips_pinned_ones():
-    from kokoro_gui.daw.arrangement import plan_ripple
+    from kokoro_hf.daw.arrangement import plan_ripple
 
     arrangement, c = _placed(
         regen=("t1", 0.0, 2.0, None, False),
@@ -235,7 +235,7 @@ def test_ripple_moves_later_timestamp_clips_and_skips_pinned_ones():
 
 
 def test_ripple_from_several_clips_adds_up():
-    from kokoro_gui.daw.arrangement import plan_ripple
+    from kokoro_hf.daw.arrangement import plan_ripple
 
     arrangement, c = _placed(
         one=("t1", 0.0, 1.0, None, False),
@@ -292,7 +292,7 @@ def test_trim_on_disables_alignment():
 
 
 def test_first_word_start_wins_over_the_energy_onset():
-    from kokoro_gui.daw.arrangement import first_onset_s
+    from kokoro_hf.daw.arrangement import first_onset_s
 
     doc, cue, _after = _cue_doc(align_onset=True, words=[["hello", 0.35, 0.6], ["there", 0.7, 0.9]])
     assert first_onset_s(cue) == 0.35
@@ -324,7 +324,7 @@ def test_onset_is_scaled_to_the_rendered_length():
 
 
 def test_align_onset_default_follows_the_pinned_clips():
-    from kokoro_gui.daw.arrangement import align_onset_enabled
+    from kokoro_hf.daw.arrangement import align_onset_enabled
 
     doc, cue, _after = _cue_doc()  # no align_onset key, one pinned clip
     assert "align_onset" not in doc.settings and align_onset_enabled(doc)
@@ -340,7 +340,7 @@ def test_align_onset_default_follows_the_pinned_clips():
 
 
 def test_a_pinned_music_bed_does_not_turn_align_onset_on():
-    from kokoro_gui.daw.arrangement import align_onset_enabled
+    from kokoro_hf.daw.arrangement import align_onset_enabled
 
     doc, _cue, _after = _cue_doc(pinned=False)
     bed = Clip(source="imported", original_audio_path="/p/audio/imported/abc.wav", timeline_timestamp=0.0,

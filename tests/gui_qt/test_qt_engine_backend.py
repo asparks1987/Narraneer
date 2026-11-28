@@ -2,8 +2,8 @@
 every engine in use stays resident, and the Settings tab's schema form and
 the Voices tab follow the active character (the selected clip's, else the
 first). See app.py's `backend` property and `set_character_engine`."""
-from kokoro_gui.daw.models import Character
-from kokoro_gui.engines import registry as engine_registry
+from kokoro_hf.daw.models import Character
+from kokoro_hf.engines import registry as engine_registry
 
 
 def _use_engine(qt_app, engine_id, character=None):
@@ -44,7 +44,7 @@ def test_engine_change_rebuilds_schema_form_for_the_characters_backend(qt_app):
     _use_engine(qt_app, "dummy")
     assert qt_app.settings_dock.schema_form is not original_form
 
-    from kokoro_gui.qt import spec
+    from kokoro_hf.qt import spec
 
     dummy_schema_keys = {f.key for f in qt_app.backend.get_config_schema() if not spec.is_program_field(f)}
     assert "lexicon" not in dummy_schema_keys  # dummy backend has no lexicon field
@@ -143,7 +143,7 @@ async def _noop():
 
 
 def test_characters_dialog_engine_picker_sets_the_characters_engine(qt_app):
-    from kokoro_gui.qt.characters_dialog import CharactersDialog
+    from kokoro_hf.qt.characters_dialog import CharactersDialog
 
     character = qt_app.document.characters[0]
     dialog = CharactersDialog(qt_app)
@@ -159,7 +159,7 @@ def test_characters_dialog_engine_picker_sets_the_characters_engine(qt_app):
 
 
 def test_a_linked_characters_engine_change_reaches_the_library(qt_app):
-    from kokoro_gui.qt.characters_dialog import CharactersDialog
+    from kokoro_hf.qt.characters_dialog import CharactersDialog
 
     dialog = CharactersDialog(qt_app)
     library_id = dialog.promote_current()
@@ -192,7 +192,7 @@ def _ghost_project(qt_app, seconds=0.2):
     import numpy as np
     import soundfile as sf
 
-    from kokoro_gui.daw.dirty import build_segments_from_results
+    from kokoro_hf.daw.dirty import build_segments_from_results
 
     doc = qt_app.document
     doc.text = "hello there"
@@ -243,7 +243,7 @@ def test_a_missing_engines_clips_do_not_generate(qt_app, monkeypatch):
 
 
 def test_the_engine_pickers_name_a_missing_engine(qt_app):
-    from kokoro_gui.qt.characters_dialog import CharactersDialog
+    from kokoro_hf.qt.characters_dialog import CharactersDialog
 
     ghost, _clip = _ghost_project(qt_app)
     assert ("ghost (not installed)", "ghost") in qt_app.engine_choices()

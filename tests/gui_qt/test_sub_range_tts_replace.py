@@ -10,7 +10,7 @@ real dialog blocking).
 """
 from PySide6.QtWidgets import QComboBox, QDialog, QPlainTextEdit
 
-from kokoro_gui.daw.models import Character
+from kokoro_hf.daw.models import Character
 
 
 def _make_whole_document_clip(qt_app, text="The quick brown fox jumps"):

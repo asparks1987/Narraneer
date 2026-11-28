@@ -1,11 +1,11 @@
-"""Tests for kokoro_gui/qt/timeline_view.py's click-to-select wiring (item 1,
+"""Tests for kokoro_hf/qt/timeline_view.py's click-to-select wiring (item 1,
 "Sync layer") - standalone TimelineView + a bare SelectionModel, no full
 qt_app, mirroring test_timeline_view.py's app-independence pattern."""
 from PySide6.QtCore import QPoint, Qt
 
-from kokoro_gui.daw.models import Character, Clip, Document, Run, Track
-from kokoro_gui.qt.selection import SelectionModel
-from kokoro_gui.qt.timeline_view import ClipBlockItem, TimelineView
+from kokoro_hf.daw.models import Character, Clip, Document, Run, Track
+from kokoro_hf.qt.selection import SelectionModel
+from kokoro_hf.qt.timeline_view import ClipBlockItem, TimelineView
 
 
 def _clip_block_items(view):
@@ -60,7 +60,7 @@ def test_clicking_empty_lane_space_clears_selection(qtbot):
 def test_clicking_lane_label_selects_character(qtbot):
     """Track labels live in the header column (TimelineWidget.header), a
     separate view so labels never overlap clips."""
-    from kokoro_gui.qt.timeline_view import TimelineWidget, lane_top
+    from kokoro_hf.qt.timeline_view import TimelineWidget, lane_top
 
     selection = SelectionModel()
     widget = TimelineWidget(selection_model=selection)

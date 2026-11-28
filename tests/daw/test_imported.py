@@ -1,4 +1,4 @@
-"""Tests for kokoro_gui/daw/imported.py: segments derived from an imported
+"""Tests for kokoro_hf/daw/imported.py: segments derived from an imported
 recording's timed words (phase 5 P3, grill Q32/Q33), the word builders for
 Whisper and caption imports, the clipboard payload, and the crossfade plan
 playback reads. No Qt."""
@@ -8,8 +8,8 @@ import numpy as np
 import pytest
 import soundfile as sf
 
-from kokoro_gui.daw import imported
-from kokoro_gui.daw.imported import (
+from kokoro_hf.daw import imported
+from kokoro_hf.daw.imported import (
     JOIN_CROSSFADE_S,
     run_from_asr_words,
     run_words_for_text,
@@ -18,8 +18,8 @@ from kokoro_gui.daw.imported import (
     words_from_cue,
     words_payload,
 )
-from kokoro_gui.daw.models import Character, Clip, Document, Run, Segment
-from kokoro_gui.daw.undo import ImportRecordingCommand
+from kokoro_hf.daw.models import Character, Clip, Document, Run, Segment
+from kokoro_hf.daw.undo import ImportRecordingCommand
 
 A = "aaaaaaaaaaaaaaaa"
 B = "bbbbbbbbbbbbbbbb"
@@ -158,7 +158,7 @@ def test_deleting_an_asr_word_takes_its_share_of_the_pauses():
 
 
 def test_run_words_for_text_keeps_times_for_an_edited_spelling():
-    from kokoro_gui.daw.wordalign import align
+    from kokoro_hf.daw.wordalign import align
 
     asr = [("one", 0.0, 0.3), ("tow", 0.3, 0.6), ("three", 0.6, 1.0)]
     words = run_words_for_text("one two three", align("one two three", asr), A)
@@ -200,7 +200,7 @@ def test_a_payload_pasted_elsewhere_plays_the_same_audio():
 
 
 def test_a_paste_relinks_a_source_whose_file_was_missing():
-    from kokoro_gui.daw.undo import ApplyWordsCommand
+    from kokoro_hf.daw.undo import ApplyWordsCommand
 
     doc, clip = _doc("one", [[0, 3, A, 1.0, 1.3]], {A: {"path": None}})
     doc.runs.append(Run("\n\nLater: "))

@@ -1,5 +1,5 @@
-"""Tests for kokoro_gui/daw/wordalign.py (phase 2, C1)."""
-from kokoro_gui.daw.wordalign import align
+"""Tests for kokoro_hf/daw/wordalign.py (phase 2, C1)."""
+from kokoro_hf.daw.wordalign import align
 
 
 def test_exact_match_takes_the_asr_times():

@@ -1,12 +1,12 @@
-"""Tests for kokoro_gui/qt/docks/settings_dock.py's SettingsDock - item 2
+"""Tests for kokoro_hf/qt/docks/settings_dock.py's SettingsDock - item 2
 ("Settings panel rescoping") of the DAW-for-text redesign's remaining-work
 roadmap. Three states keyed off `SelectionModel.kind` ("none"/"clip"/
 "character"), each sourcing/writing a different backing store - see that
 module's docstring for the full contract.
 """
-from kokoro_gui.daw import dirty
-from kokoro_gui.daw.models import Segment
-from kokoro_gui.qt import spec
+from kokoro_hf.daw import dirty
+from kokoro_hf.daw.models import Segment
+from kokoro_hf.qt import spec
 
 
 def _make_clip(qt_app, start=0, end=5, text="hello world"):
@@ -171,7 +171,7 @@ def test_generation_dock_state_covers_base_keys_minus_settings_owned(qt_app):
     state = qt_app.settings_dock.get_state()
     settings_owned = {"engine_id", "time_id", "lexicon"}
     # Output/format/subtitles/keep-segments live in the Export dialog now
-    # (kokoro_gui/qt/docks/export_dialog.py), not the Settings tab.
+    # (kokoro_hf/qt/docks/export_dialog.py), not the Settings tab.
     export_owned = {"filename", "out_dir", "separate", "combine", "export_subtitles"}
     # Kept per engine (grill EN5): `app.engine_settings(engine_id)`.
     engine_owned = {"lang_code", "num_threads", "voice"}
@@ -233,7 +233,7 @@ def test_clip_scope_fields_edit_status_note_gap_and_source_text(qt_app):
 
 
 def test_clip_scope_take_combo_picks_a_parked_take(qt_app):
-    from kokoro_gui.daw.models import Segment
+    from kokoro_hf.daw.models import Segment
 
     qt_app.document.text = "hello"
     clip = qt_app.document.assign_character_to_range(0, 5, qt_app.document.characters[0].id)
@@ -278,7 +278,7 @@ def test_clip_scope_target_duration_edits_the_override_and_blank_clears_it(qt_ap
 
 
 def test_syllable_count_is_rough_but_stable():
-    from kokoro_gui.qt.docks.scope_fields import syllable_count
+    from kokoro_hf.qt.docks.scope_fields import syllable_count
 
     assert syllable_count("Hello there friend.") == 5
     assert syllable_count("") == 0
@@ -375,7 +375,7 @@ def test_a_voice_the_new_engine_lists_is_kept(qt_app):
 
 
 def test_an_engine_with_no_voices_leaves_the_character_without_one(qt_app, monkeypatch, tmp_path):
-    from kokoro_gui.engines import audio8_tts
+    from kokoro_hf.engines import audio8_tts
 
     monkeypatch.setattr(audio8_tts, "_get_model", lambda: (object(), object()))
     monkeypatch.setattr(audio8_tts, "AUDIO8_REFS_DIR", str(tmp_path / "no_refs"))

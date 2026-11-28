@@ -1,5 +1,5 @@
-"""kokoro_gui/engine/stats.py - the per-engine generation-history store that
-seeds/refines the batch conversion ETA (kokoro_gui/engine/conversion.py).
+"""kokoro_hf/engine/stats.py - the per-engine generation-history store that
+seeds/refines the batch conversion ETA (kokoro_hf/engine/conversion.py).
 
 Uses the `isolated_dirs` fixture (tests/conftest.py) purely for its
 monkeypatched `runtime.STATS_FILE`, so these tests never touch a real
@@ -7,8 +7,8 @@ generation_stats.json in the repo working directory.
 """
 import json
 
-from kokoro_gui.engine import runtime
-from kokoro_gui.engine import stats as generation_stats
+from kokoro_hf.engine import runtime
+from kokoro_hf.engine import stats as generation_stats
 
 
 def test_estimate_chars_per_sec_with_no_history_returns_none(isolated_dirs):

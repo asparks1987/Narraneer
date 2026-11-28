@@ -1,4 +1,4 @@
-"""Tests for KokoroEngine.generate_dirty_clips (kokoro_gui/engine/conversion.py) -
+"""Tests for KokoroEngine.generate_dirty_clips (kokoro_hf/engine/conversion.py) -
 the batch dirty-scoped Generate entry point for item 3 ("Consolidated action
 bar + batch dirty-scoped generation") of the DAW-for-text remaining-work
 roadmap. Mirrors tests/test_generate_clip_audio.py's fixtures/conventions."""

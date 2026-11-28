@@ -8,7 +8,7 @@ import os
 from PySide6.QtGui import QTextCursor
 from PySide6.QtWidgets import QMessageBox
 
-from kokoro_gui.daw.models import Character
+from kokoro_hf.daw.models import Character
 
 
 def _type(editor, text):
@@ -18,7 +18,7 @@ def _type(editor, text):
 
 
 def _write_fx_preset(qt_app, name, values):
-    import kokoro_gui.qt.app as qt_app_module
+    import kokoro_hf.qt.app as qt_app_module
 
     os.makedirs(qt_app_module.FX_PRESETS_DIR, exist_ok=True)
     with open(os.path.join(qt_app_module.FX_PRESETS_DIR, f"{name}.json"), "w", encoding="utf-8") as f:
@@ -99,7 +99,7 @@ def test_character_mode_writes_the_preset_file_after_confirming_once(qt_app, mon
     fx._value_widgets["eq_bass"].setValue(-2.0)
     fx._value_widgets["eq_treble"].setValue(1.5)
 
-    import kokoro_gui.qt.app as qt_app_module
+    import kokoro_hf.qt.app as qt_app_module
 
     with open(os.path.join(qt_app_module.FX_PRESETS_DIR, "Warm.json"), encoding="utf-8") as f:
         saved = json.load(f)
@@ -129,7 +129,7 @@ def test_character_without_preset_gets_one_named_after_it(qt_app, monkeypatch):
 
     fx._value_widgets["gain_db"].setValue(1.0)
 
-    import kokoro_gui.qt.app as qt_app_module
+    import kokoro_hf.qt.app as qt_app_module
 
     assert bare.preset_data["fx_preset"] == "Bare"
     assert os.path.exists(os.path.join(qt_app_module.FX_PRESETS_DIR, "Bare.json"))
@@ -193,7 +193,7 @@ def _write_ir(path, value=1.0):
 
 
 def _global_ir_dir():
-    import kokoro_gui.qt.app as qt_app_module
+    import kokoro_hf.qt.app as qt_app_module
 
     return os.path.join(qt_app_module.FX_PRESETS_DIR, "ir")
 
@@ -217,7 +217,7 @@ def test_ir_field_lists_project_and_global_names_under_none(qt_app):
 
 
 def test_picking_an_ir_feeds_the_clip_post_config(qt_app):
-    from kokoro_gui.audio import post
+    from kokoro_hf.audio import post
 
     fx = qt_app.fx_dock
     _write_ir(os.path.join(_global_ir_dir(), "Hall.wav"))
@@ -301,7 +301,7 @@ def test_add_refuses_a_file_that_is_not_audio(qt_app, tmp_path, monkeypatch):
 
 
 def test_fx_presets_resolve_ir_prefers_the_project_copy(qt_app):
-    from kokoro_gui.qt.fx_presets import resolve_ir
+    from kokoro_hf.qt.fx_presets import resolve_ir
 
     global_hall = _write_ir(os.path.join(_global_ir_dir(), "Hall.wav"))
     assert resolve_ir("Hall", qt_app.project_dir) == os.path.realpath(global_hall)
@@ -326,7 +326,7 @@ def test_import_ir_file_drops_control_characters_from_the_name(qt_app, tmp_path)
     import numpy as np
     import soundfile as sf
 
-    from kokoro_gui.qt import fx_presets
+    from kokoro_hf.qt import fx_presets
 
     # DEL, not a tab: a Windows file name can hold it.
     src = tmp_path / "Big\x7fHall.wav"
@@ -344,8 +344,8 @@ def test_import_ir_file_refuses_a_file_over_the_length_cap(qt_app, tmp_path):
     import pytest
     import soundfile as sf
 
-    from kokoro_gui.engine.audio_fx import MAX_IR_SECONDS
-    from kokoro_gui.qt import fx_presets
+    from kokoro_hf.engine.audio_fx import MAX_IR_SECONDS
+    from kokoro_hf.qt import fx_presets
 
     src = tmp_path / "Cathedral.wav"
     sf.write(str(src), np.zeros(int(100 * (MAX_IR_SECONDS + 1)), dtype=np.float32), 100)

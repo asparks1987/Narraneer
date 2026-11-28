@@ -13,21 +13,21 @@ import numpy as np
 import pytest
 import soundfile as sf
 
-from kokoro_gui.engines import audio8_tts
-from kokoro_gui.engines.audio8_hf import Audio8SpaceError, Audio8SpaceRun, MODEL_REVISION, PROTOCOL, checked_space
+from kokoro_hf.engines import audio8_tts
+from kokoro_hf.engines.audio8_hf import Audio8SpaceError, Audio8SpaceRun, MODEL_REVISION, PROTOCOL, checked_space
 
 
 OPTIONS = dict(max_new_tokens=1024, temperature=0.8, top_p=0.95, top_k=50)
 
 
 def test_space_preflight_requires_private_zero_gpu():
-    metadata = {"private": True, "sdk": "gradio", "subdomain": "me-kokorogui-render",
+    metadata = {"private": True, "sdk": "gradio", "subdomain": "me-kokorohf-render",
                 "runtime": {"stage": "RUNNING", "hardware": {"current": "zero-a10g"}}}
 
     def get(url):
         return {"name": "me"} if url.endswith("/whoami-v2") else metadata
 
-    assert checked_space(get) == ("me/kokorogui-render", "https://me-kokorogui-render.hf.space")
+    assert checked_space(get) == ("me/kokorohf-render", "https://me-kokorohf-render.hf.space")
     metadata["private"] = False
     with pytest.raises(Audio8SpaceError, match="private Gradio Space"):
         checked_space(get)

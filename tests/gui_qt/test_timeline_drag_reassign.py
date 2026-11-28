@@ -3,15 +3,15 @@ dragging a clip block onto a different track's lane, Q9's reassign-vs-move
 prompt when the target lane's character differs from the clip's own, and
 `TimelineDock.on_clip_drag_reassigned` re-resolving ids off
 `TimelineView.clipDragReassigned` and pushing the resulting
-`MoveClipCommand`/`ReassignTrackCommand` (kokoro_gui/daw/undo.py) - mirrors
+`MoveClipCommand`/`ReassignTrackCommand` (kokoro_hf/daw/undo.py) - mirrors
 test_timeline_clip_fx.py's conventions (qt_app fixture, driving the real
 dock/view rather than only unit-level document mutation).
 """
 from PySide6.QtCore import QPointF, Qt
 from PySide6.QtWidgets import QMessageBox
 
-from kokoro_gui.daw.models import Character, Track
-from kokoro_gui.qt.timeline_view import LANE_HEIGHT_PX, lane_top
+from kokoro_hf.daw.models import Character, Track
+from kokoro_hf.qt.timeline_view import LANE_HEIGHT_PX, lane_top
 
 
 def _setup_two_tracks(qt_app, same_character: bool):

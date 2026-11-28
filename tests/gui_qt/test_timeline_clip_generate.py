@@ -1,7 +1,7 @@
 """Tests for per-clip Generate: the right-click "Generate" action on a
-timeline clip block (kokoro_gui/qt/timeline_view.py's context menu +
-kokoro_gui/qt/docks/timeline_dock.py's dispatch/completion handling)."""
-from kokoro_gui.daw.dirty import compute_expected_cache_hash
+timeline clip block (kokoro_hf/qt/timeline_view.py's context menu +
+kokoro_hf/qt/docks/timeline_dock.py's dispatch/completion handling)."""
+from kokoro_hf.daw.dirty import compute_expected_cache_hash
 
 
 def _make_clip(qt_app, start=0, end=5, text="hello world"):
@@ -11,7 +11,7 @@ def _make_clip(qt_app, start=0, end=5, text="hello world"):
 
 
 def _clip_block_for(qt_app, clip_id):
-    from kokoro_gui.qt.timeline_view import ClipBlockItem
+    from kokoro_hf.qt.timeline_view import ClipBlockItem
     for item in qt_app.timeline_dock.timeline_view._scene.items():
         if isinstance(item, ClipBlockItem) and item.clip_id == clip_id:
             return item
@@ -136,7 +136,7 @@ def test_generate_blocked_while_a_job_is_already_running(qt_app):
 # --- takes (Claude/old/PLAN_tbaw_bundle.md 2.3, grill TB8) -----------------------
 
 def test_generate_clip_on_a_clean_clip_sends_regenerate_and_a_dirty_one_does_not(qt_app, tmp_path):
-    from kokoro_gui.daw.dirty import build_segments_from_results
+    from kokoro_hf.daw.dirty import build_segments_from_results
 
     clip = _make_clip(qt_app)
     qt_app.generate_clip(clip.id)  # dirty: never generated
@@ -220,7 +220,7 @@ def test_a_cache_hit_keeps_the_words_the_file_was_first_generated_with(qt_app):
 
 
 def test_alignment_runs_after_generate_for_an_engine_without_word_timing(qt_app, monkeypatch):
-    from kokoro_gui.engine import asr
+    from kokoro_hf.engine import asr
 
     calls = []
 
@@ -240,7 +240,7 @@ def test_alignment_runs_after_generate_for_an_engine_without_word_timing(qt_app,
 
 
 def test_no_automatic_alignment_when_the_engine_stamps_words(qt_app, monkeypatch):
-    from kokoro_gui.engine import asr
+    from kokoro_hf.engine import asr
 
     def refuse(*_a, **_k):
         raise AssertionError("aligned a clip whose engine has token timing")
@@ -252,7 +252,7 @@ def test_no_automatic_alignment_when_the_engine_stamps_words(qt_app, monkeypatch
 
 
 def test_align_words_from_the_menu_forces_a_run(qt_app, monkeypatch):
-    from kokoro_gui.engine import asr
+    from kokoro_hf.engine import asr
 
     monkeypatch.setattr(asr, "transcribe_wav_words", lambda *a, **k: [("hello", 0.0, 0.3)])
     clip = _make_clip(qt_app)
@@ -265,9 +265,9 @@ def test_align_words_from_the_menu_forces_a_run(qt_app, monkeypatch):
 
 
 def test_declining_the_whisper_download_stops_asking_this_session(qt_app, monkeypatch):
-    from kokoro_gui.daw.models import Segment
-    from kokoro_gui.engine import asr
-    from kokoro_gui.qt import asr_prompt
+    from kokoro_hf.daw.models import Segment
+    from kokoro_hf.engine import asr
+    from kokoro_hf.qt import asr_prompt
 
     asked = []
 

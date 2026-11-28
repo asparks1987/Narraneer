@@ -1,11 +1,11 @@
-"""The change counters the derived caches key on (kokoro_gui/daw/revision.py,
+"""The change counters the derived caches key on (kokoro_hf/daw/revision.py,
 Claude/old/PLAN_performance.md)."""
 import copy
 
-from kokoro_gui.daw import revision
-from kokoro_gui.daw.models import Character, Clip, Document, Run, Segment
-from kokoro_gui.daw.serialization import document_from_dict, document_to_dict
-from kokoro_gui.daw.undo import SetFieldCommand
+from kokoro_hf.daw import revision
+from kokoro_hf.daw.models import Character, Clip, Document, Run, Segment
+from kokoro_hf.daw.serialization import document_from_dict, document_to_dict
+from kokoro_hf.daw.undo import SetFieldCommand
 
 
 def _moved(fn) -> tuple:

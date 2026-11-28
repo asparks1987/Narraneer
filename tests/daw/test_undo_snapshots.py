@@ -1,6 +1,6 @@
 """`AssignCharacterCommand` and `TextEditCommand` snapshot the runs around
 their range and the clips those runs name, not the whole document
-(kokoro_gui/daw/undo.py `_EditSnapshot`, Claude/old/PLAN_performance.md). A
+(kokoro_hf/daw/undo.py `_EditSnapshot`, Claude/old/PLAN_performance.md). A
 random sequence of edits on documents of several sizes, each undone and
 compared with a deep copy taken before it."""
 import copy
@@ -9,9 +9,9 @@ import random
 
 import pytest
 
-from kokoro_gui.daw import undo as undo_module
-from kokoro_gui.daw.models import IMPORTED, Character, Clip, Document, Run, Segment
-from kokoro_gui.daw.undo import AssignCharacterCommand, TextEditCommand
+from kokoro_hf.daw import undo as undo_module
+from kokoro_hf.daw.models import IMPORTED, Character, Clip, Document, Run, Segment
+from kokoro_hf.daw.undo import AssignCharacterCommand, TextEditCommand
 
 WORDS = ["alpha", "beta", "gamma", "delta", "epsilon", "zeta", "eta", "theta"]
 

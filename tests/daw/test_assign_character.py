@@ -1,10 +1,10 @@
-"""Tests for kokoro_gui/daw/models.py's Document.assign_character_to_range
+"""Tests for kokoro_hf/daw/models.py's Document.assign_character_to_range
 and clip_covering - the shared split-or-create primitive behind the
 transcript panel's Characters menu, gutter dropdowns, and paste-splitting."""
 import pytest
 
-from kokoro_gui.daw.dirty import is_clip_dirty
-from kokoro_gui.daw.models import Character, Document, Track
+from kokoro_hf.daw.dirty import is_clip_dirty
+from kokoro_hf.daw.models import Character, Document, Track
 
 
 def _document_with_characters():

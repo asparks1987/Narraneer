@@ -8,25 +8,27 @@ import sys
 def main():
     args = sys.argv[1:]
     if "--self-test" in args:
-        from kokoro_gui.installer_support import smoke_test
+        from kokoro_hf.installer_support import smoke_test
 
         return smoke_test()
 
     installed = "--installed" in args
     if installed:
-        from kokoro_gui.installer_support import prepare_installed_profile
+        from kokoro_hf.installer_support import prepare_installed_profile
 
         prepare_installed_profile()
 
     from PySide6.QtWidgets import QApplication
-    from kokoro_gui.qt import settings
-    from kokoro_gui.qt.app import QtTTSApp
+    from kokoro_hf import APP_NAME
+    from kokoro_hf.qt import settings
+    from kokoro_hf.qt.app import QtTTSApp
 
     app = QApplication([sys.argv[0], *(arg for arg in args if arg != "--installed")])
+    app.setApplicationName(APP_NAME)
     if installed:
         config = settings.load_settings("config_qt.json")
         if not config.get("hf_setup_prompted"):
-            from kokoro_gui.qt.hf_setup_dialog import HuggingFaceSetupDialog
+            from kokoro_hf.qt.hf_setup_dialog import HuggingFaceSetupDialog
 
             dialog = HuggingFaceSetupDialog()
             dialog.exec()

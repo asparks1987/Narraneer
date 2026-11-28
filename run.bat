@@ -1,7 +1,7 @@
 @echo off
 setlocal enabledelayedexpansion
 
-echo [INFO] Starting KokoroGUI...
+echo [INFO] Starting KokoroHF...
 
 :: Check for Python
 python --version >nul 2>&1

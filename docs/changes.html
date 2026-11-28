@@ -3,14 +3,14 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>KokoroGUI changelog · Kokoro TTS GUI updates</title>
-<meta name="description" content="Every change to KokoroGUI, the Kokoro TTS GUI and text-based audio editor, version by version: what each feature does, where it lives in the app, and what it means for existing projects." />
+<title>KokoroHF changelog · Kokoro TTS GUI updates</title>
+<meta name="description" content="Every change to KokoroHF, the Kokoro TTS GUI and text-based audio editor, version by version: what each feature does, where it lives in the app, and what it means for existing projects." />
 <meta name="robots" content="index, follow, max-image-preview:large" />
 <link rel="canonical" href="https://asparks1987.github.io/KokoroHF/changes.html" />
 <meta name="theme-color" content="#1e1f22" />
-<meta property="og:site_name" content="KokoroGUI" />
-<meta property="og:title" content="KokoroGUI changelog · Kokoro TTS GUI updates" />
-<meta property="og:description" content="Every change to KokoroGUI, the Kokoro TTS GUI and text-based audio editor, version by version: what each feature does, where it lives in the app, and what it means for existing projects." />
+<meta property="og:site_name" content="KokoroHF" />
+<meta property="og:title" content="KokoroHF changelog · Kokoro TTS GUI updates" />
+<meta property="og:description" content="Every change to KokoroHF, the Kokoro TTS GUI and text-based audio editor, version by version: what each feature does, where it lives in the app, and what it means for existing projects." />
 <meta property="og:type" content="article" />
 <meta property="og:url" content="https://asparks1987.github.io/KokoroHF/changes.html" />
 <meta property="og:image" content="https://asparks1987.github.io/KokoroHF/assets/shell_dark.png" />
@@ -23,7 +23,7 @@
     {
       "@type": "ListItem",
       "position": 1,
-      "name": "KokoroGUI",
+      "name": "KokoroHF",
       "item": "https://asparks1987.github.io/KokoroHF/"
     },
     {
@@ -63,7 +63,7 @@
         <g fill="var(--c2)"><rect x="12" y="41" width="4" height="8" rx="2"/><rect x="19" y="36" width="4" height="18" rx="2"/><rect x="26" y="39" width="4" height="12" rx="2"/></g>
         <g fill="var(--c3)"><rect x="33" y="34" width="4" height="22" rx="2"/><rect x="40" y="39" width="4" height="12" rx="2"/><rect x="47" y="42" width="4" height="6" rx="2"/></g>
       </svg>
-      <span class="brand-word">KokoroGUI<span class="ver">TBAW · 4.0 beta</span></span>
+      <span class="brand-word">KokoroHF<span class="ver">TBAW · 4.0 beta</span></span>
     </a>
     <div class="navlinks">
       <a href="index.html#workflows">Workflows</a>
@@ -93,6 +93,7 @@
       <h1>Every change, in full</h1>
       <p class="lede">The README keeps one line per feature. This page has the rest: where each feature lives in the app, how it behaves, and what it does to a project you already have. Newest first.</p>
       <div class="toc">
+        <a href="#v4-0-2">4.0.2</a>
         <a href="#v4-0-0-beta-2">4.0.0-beta.2</a>
         <a href="#v4-0-0-beta-1">4.0.0-beta.1</a>
         <a href="#v3-2-0">3.2.0</a>
@@ -101,10 +102,21 @@
     </div>
   </section>
 
+  <section class="doc-section" id="v4-0-2" data-clip="4.0.2" data-cc="c3">
+    <div class="wrap">
+      <div class="prose reveal">
+        <h2><span class="idx">Tag 4.0.2</span>4.0.2 <span class="ver-badge">LATEST RELEASE</span></h2>
+        <p>The fork is now KokoroHF across the desktop, Windows installer, and documentation.
+          Upgrades keep the existing profile and private Hugging Face renderer. New setups default to
+          <code>kokorohf-render</code>. See the <a class="link" href="install.html">installation guide</a>.</p>
+      </div>
+    </div>
+  </section>
+
   <section class="doc-section" id="v4-0-0-beta-2" data-clip="4.0.0-beta.2" data-cc="c3">
     <div class="wrap">
       <div class="prose reveal">
-        <h2><span class="idx">Tag 4.0.0-beta.2</span>4.0.0-beta.2 <span class="ver-badge">LATEST RELEASE</span></h2>
+        <h2><span class="idx">Tag 4.0.0-beta.2</span>4.0.0-beta.2</h2>
         <p>The dubbing and mixing release. Subtitles come in as clips locked to their cues, tracks get a mixer, characters move into a library every project shares and each picks its own engine, and long projects stop lagging on every keystroke. A <code>.tbaw</code> from 4.0.0-beta.1 opens in it; read the box below first.</p>
       </div>
       <div class="callout warn reveal" style="max-width:740px; margin-top:1.3rem;">
@@ -140,7 +152,7 @@
           </li>
           <li>
             <h4>Kokoro is optional, and engines can be plugins</h4>
-            <p>Without the <code>kokoro</code> package the app still starts, with Audio8 and Dummy; a Kokoro project opens, plays and says Kokoro isn't installed. A separate package can add an engine through the <code>kokorogui.engines</code> entry point. It appears in every engine picker, and one that fails to load is listed as not installed instead of stopping the app. CONTRIBUTING.md, "Adding an engine", has the steps.</p>
+            <p>Without the <code>kokoro</code> package the app still starts, with Audio8 and Dummy; a Kokoro project opens, plays and says Kokoro isn't installed. A separate package can add an engine through the <code>kokorohf.engines</code> entry point. It appears in every engine picker, and one that fails to load is listed as not installed instead of stopping the app. CONTRIBUTING.md, "Adding an engine", has the steps.</p>
           </li>
         </ul>
       </div>
@@ -312,7 +324,7 @@
           </li>
           <li>
             <h4>Whisper is the default auto-transcription engine</h4>
-            <p>The Voices tab's Auto-Transcribe (for Audio8 References) runs Whisper large-v3-turbo locally through faster-whisper (MIT). It asks before the first-use download (about 1.6 GB) and offers another engine instead. Set <code>WHISPER_MODEL</code> in <code>.env</code> to pick a smaller model. <code>python -m kokoro_gui.engine.asr ref.wav whisper --words</code> prints timed words. If you picked Audio8 in the dock before, that choice stays until you change it.</p>
+            <p>The Voices tab's Auto-Transcribe (for Audio8 References) runs Whisper large-v3-turbo locally through faster-whisper (MIT). It asks before the first-use download (about 1.6 GB) and offers another engine instead. Set <code>WHISPER_MODEL</code> in <code>.env</code> to pick a smaller model. <code>python -m kokoro_hf.engine.asr ref.wav whisper --words</code> prints timed words. If you picked Audio8 in the dock before, that choice stays until you change it.</p>
           </li>
           <li>
             <h4>Inline tags are no longer spoken</h4>
@@ -334,11 +346,11 @@
           </li>
           <li>
             <h4>Options &gt; Force refresh</h4>
-            <p>Throws away everything the panels remember (stale flags, clip placement, post-processing settings, decoded waveforms, file checks) and rebuilds it from the project. Use it when a panel looks out of date, or after changing a project's files in another program while KokoroGUI kept focus.</p>
+            <p>Throws away everything the panels remember (stale flags, clip placement, post-processing settings, decoded waveforms, file checks) and rebuilds it from the project. Use it when a panel looks out of date, or after changing a project's files in another program while KokoroHF kept focus.</p>
           </li>
           <li>
             <h4>Files deleted outside the app count when you come back to it</h4>
-            <p>A segment file deleted by hand still marks its clip stale, but KokoroGUI now notices when its window becomes active again, after Generate, Open, Save and imports, and on Force refresh, instead of on every repaint. Nothing in the project file changes.</p>
+            <p>A segment file deleted by hand still marks its clip stale, but KokoroHF now notices when its window becomes active again, after Generate, Open, Save and imports, and on Force refresh, instead of on every repaint. Nothing in the project file changes.</p>
           </li>
           <li>
             <h4>An FX change no longer freezes a long project</h4>
@@ -356,7 +368,7 @@
         <ul class="change-list">
           <li>
             <h4>Private cache and voice folders</h4>
-            <p>On Linux and macOS, <code>cache/</code>, <code>custom_voices/</code> and the Audio8 reference folders are created owner-only (0700), and tightened to that if they already exist. A <code>cache/</code> that belongs to another user is left alone and a per-user one under <code>~/.cache/kokorogui/</code> is used instead.</p>
+            <p>On Linux and macOS, <code>cache/</code>, <code>custom_voices/</code> and the Audio8 reference folders are created owner-only (0700), and tightened to that if they already exist. A <code>cache/</code> that belongs to another user is left alone and a per-user one under <code>~/.cache/kokorohf/</code> is used instead.</p>
           </li>
           <li>
             <h4>Impulse response names with a colon are refused on Windows</h4>
@@ -464,7 +476,7 @@
         <ul class="change-list">
           <li>
             <h4>Pluggable engines</h4>
-            <p><code>kokoro_gui/engines/</code> defines an engine interface (settings fields, voices, capabilities, project hooks) with three registered engines: Kokoro, Audio8 and a sine-tone Dummy that exists to prove the interface isn't Kokoro-shaped. Options &gt; Engine swaps the Settings tab's fields and the Voices tab live. <code>kokoro_engine.py</code> is a slim core backed by a <code>kokoro_gui/engine/</code> package split by feature.</p>
+            <p><code>kokoro_hf/engines/</code> defines an engine interface (settings fields, voices, capabilities, project hooks) with three registered engines: Kokoro, Audio8 and a sine-tone Dummy that exists to prove the interface isn't Kokoro-shaped. Options &gt; Engine swaps the Settings tab's fields and the Voices tab live. <code>kokoro_engine.py</code> is a slim core backed by a <code>kokoro_hf/engine/</code> package split by feature.</p>
           </li>
           <li>
             <h4>Audio8, a voice-cloning engine</h4>
@@ -472,7 +484,7 @@
           </li>
           <li>
             <h4>Auto-transcription for References</h4>
-            <p>Auto-Transcribe has an engine picker, also runnable as <code>python -m kokoro_gui.engine.asr &lt;wav&gt;</code>. In this release the default was Audio8-ASR-0.1B (CC-BY-NC-4.0, non-commercial). The alternative is <a class="link" href="https://alphacephei.com/vosk" target="_blank" rel="noopener">Vosk</a>, fully offline and Apache-2.0, which needs a model folder downloaded by hand. Its path lives in <code>VOSK_MODEL_PATH</code> in <code>.env</code>, which the tab's Browse / Save / Reload buttons edit. The reference is converted to the 16-bit mono PCM Vosk requires, whatever format it starts in.</p>
+            <p>Auto-Transcribe has an engine picker, also runnable as <code>python -m kokoro_hf.engine.asr &lt;wav&gt;</code>. In this release the default was Audio8-ASR-0.1B (CC-BY-NC-4.0, non-commercial). The alternative is <a class="link" href="https://alphacephei.com/vosk" target="_blank" rel="noopener">Vosk</a>, fully offline and Apache-2.0, which needs a model folder downloaded by hand. Its path lives in <code>VOSK_MODEL_PATH</code> in <code>.env</code>, which the tab's Browse / Save / Reload buttons edit. The reference is converted to the 16-bit mono PCM Vosk requires, whatever format it starts in.</p>
           </li>
         </ul>
       </div>
@@ -528,7 +540,7 @@
         <g fill="var(--c2)"><rect x="12" y="41" width="4" height="8" rx="2"/><rect x="19" y="36" width="4" height="18" rx="2"/><rect x="26" y="39" width="4" height="12" rx="2"/></g>
         <g fill="var(--c3)"><rect x="33" y="34" width="4" height="22" rx="2"/><rect x="40" y="39" width="4" height="12" rx="2"/><rect x="47" y="42" width="4" height="6" rx="2"/></g>
       </svg>
-          <span class="brand-word">KokoroGUI</span>
+          <span class="brand-word">KokoroHF</span>
         </a>
         <p class="blurb">A text-based audio workflow. Write the transcript, cast the characters, and the audio follows the text. Not affiliated with the Kokoro or Audio8 model authors.</p>
       </div>
@@ -560,7 +572,7 @@
       </div>
     </div>
     <div class="bottom">
-      <span>Apache-2.0 · KokoroGUI 4.0 beta</span>
+      <span>Apache-2.0 · KokoroHF 4.0 beta</span>
       <span>Kokoro by hexgrad · Audio8 models by Audio8 · Pedalboard by Spotify</span>
     </div>
   </div>

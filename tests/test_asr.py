@@ -1,4 +1,4 @@
-"""Tests for the auto-transcription helpers (kokoro_gui/engine/asr.py): the
+"""Tests for the auto-transcription helpers (kokoro_hf/engine/asr.py): the
 default Audio8/Audio8-ASR-0.1B engine and the offline Vosk engine. Neither
 ever touches its real model - `_get_model`/`_get_vosk_model` are monkeypatched
 to fakes in every test that exercises `transcribe_wav`.
@@ -14,7 +14,7 @@ import numpy as np
 import pytest
 import soundfile as sf
 
-import kokoro_gui.engine.asr as asr
+import kokoro_hf.engine.asr as asr
 from tests.conftest import strip_ansi
 
 
@@ -107,7 +107,7 @@ def test_importing_module_does_not_load_the_model():
     order (the cold order is covered by
     `test_the_module_imports_cold_for_the_cli`)."""
     code = (
-        "import kokoro_engine, kokoro_gui.engine.asr as asr; "
+        "import kokoro_engine, kokoro_hf.engine.asr as asr; "
         "print(asr._model is None and asr._processor is None)"
     )
     result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
@@ -484,7 +484,7 @@ def test_cli_words_flag_prints_timed_words(monkeypatch, tmp_path, capsys):
 
 def test_importing_module_does_not_load_whisper():
     code = (
-        "import sys, kokoro_engine, kokoro_gui.engine.asr as asr; "
+        "import sys, kokoro_engine, kokoro_hf.engine.asr as asr; "
         "print(asr._whisper_models == {} and 'faster_whisper' not in sys.modules)"
     )
     result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
@@ -530,9 +530,9 @@ def test_a_cpu_failure_is_not_retried(monkeypatch, tmp_path):
 
 
 def test_the_module_imports_cold_for_the_cli():
-    """`python -m kokoro_gui.engine.asr` imports the engine package before
+    """`python -m kokoro_hf.engine.asr` imports the engine package before
     kokoro_engine; that order used to hit a circular import."""
-    for code in ("import kokoro_gui.engine.asr", "import kokoro_gui.engine.caching"):
+    for code in ("import kokoro_hf.engine.asr", "import kokoro_hf.engine.caching"):
         result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
                                 cwd=str(Path(__file__).resolve().parent.parent))
         assert result.returncode == 0, result.stderr

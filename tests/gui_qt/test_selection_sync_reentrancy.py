@@ -10,7 +10,7 @@ connection)."""
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QTextCursor
 
-from kokoro_gui.qt.timeline_view import ClipBlockItem
+from kokoro_hf.qt.timeline_view import ClipBlockItem
 
 
 def _editor(qt_app):

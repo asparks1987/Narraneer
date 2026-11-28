@@ -4,7 +4,7 @@ remaining-work roadmap). Mirrors tests/gui_qt/test_timeline_batch_generate.py's
 conventions for driving generation and checking `engine.generate_dirty_clips`."""
 from PySide6.QtWidgets import QMessageBox
 
-from kokoro_gui.daw.models import Character
+from kokoro_hf.daw.models import Character
 
 
 def _add_bob(qt_app) -> Character:
@@ -140,7 +140,7 @@ def test_auto_split_sets_a_tag_fx_as_the_clip_override(qt_app, monkeypatch):
     import json
     import os
 
-    import kokoro_gui.qt.app as qt_app_module
+    import kokoro_hf.qt.app as qt_app_module
 
     os.makedirs(qt_app_module.FX_PRESETS_DIR, exist_ok=True)
     with open(os.path.join(qt_app_module.FX_PRESETS_DIR, "Radio.json"), "w", encoding="utf-8") as f:

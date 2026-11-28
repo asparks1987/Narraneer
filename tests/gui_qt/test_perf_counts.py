@@ -13,11 +13,11 @@ from PySide6.QtCore import QRectF
 from PySide6.QtGui import QImage, QPainter
 from PySide6.QtWidgets import QStyleOptionGraphicsItem
 
-from kokoro_gui.audio import post
-from kokoro_gui.daw import dirty
-from kokoro_gui.daw.dirty import build_segments_from_results
-from kokoro_gui.qt.timeline_view import RULER_HEIGHT_PX, ClipBlockItem, _RulerItem
-from kokoro_gui.qt.transcript_editor import ClipHighlighter, TranscriptGutter
+from kokoro_hf.audio import post
+from kokoro_hf.daw import dirty
+from kokoro_hf.daw.dirty import build_segments_from_results
+from kokoro_hf.qt.timeline_view import RULER_HEIGHT_PX, ClipBlockItem, _RulerItem
+from kokoro_hf.qt.transcript_editor import ClipHighlighter, TranscriptGutter
 
 LINE = "A line of narration for one clip."
 
@@ -102,7 +102,7 @@ def counted_dirty_checks(monkeypatch):
 
 
 def test_a_gutter_paint_reruns_no_dirty_check(qt_app, counted_dirty_checks, monkeypatch):
-    from kokoro_gui.daw import revision
+    from kokoro_hf.daw import revision
 
     monkeypatch.setattr(revision, "VERIFY", False)  # verify mode reruns every check on purpose
     _project(qt_app)

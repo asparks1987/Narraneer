@@ -1,4 +1,4 @@
-"""Tests for kokoro_gui/daw/migration.py: the one-time `presets/*.json` import
+"""Tests for kokoro_hf/daw/migration.py: the one-time `presets/*.json` import
 into the character library, the exact-match link, and the characters a new
 document is seeded with. tmp_path-isolated preset and library directories,
 mirroring the isolation convention tests/conftest.py's isolated_dirs fixture
@@ -7,11 +7,11 @@ import json
 
 import pytest
 
-from kokoro_gui.daw.library import CharacterLibrary
-from kokoro_gui.daw.migration import (
+from kokoro_hf.daw.library import CharacterLibrary
+from kokoro_hf.daw.migration import (
     DEFAULT_CHARACTER_NAME, import_presets_to_library, link_exact_matches, migrate_legacy_settings_to_document,
 )
-from kokoro_gui.daw.models import DEFAULT_HIGHLIGHT_PALETTE, Character, Document
+from kokoro_hf.daw.models import DEFAULT_HIGHLIGHT_PALETTE, Character, Document
 
 
 def _write_preset(presets_dir, name, data):

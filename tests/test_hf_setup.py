@@ -1,14 +1,65 @@
 import threading
+from importlib import import_module
+from pathlib import Path
 from types import SimpleNamespace
 
+import httpx
 import pytest
 from huggingface_hub.errors import RepositoryNotFoundError
 
-from kokoro_gui.engines import hf_setup
-from kokoro_gui.engines.audio8_hf import Audio8SpaceError, checked_space
+from kokoro_hf.engines import hf_credentials, hf_setup
+from kokoro_hf.engines.audio8_hf import Audio8SpaceError, checked_space
 
 
 TOKEN = "hf_test_token_123"
+
+
+def test_legacy_plugin_imports_use_the_same_module():
+    assert import_module("kokoro_gui.engines.registry") is import_module("kokoro_hf.engines.registry")
+
+
+@pytest.mark.parametrize("existing", [False, True])
+def test_installed_profile_preserves_existing_paths(tmp_path, monkeypatch, existing):
+    from kokoro_hf.installer_support import prepare_installed_profile
+
+    profile = tmp_path / ("KokoroGUI" if existing else "KokoroHF")
+    if existing:
+        profile.mkdir()
+        (profile / "hf-renderer.json").write_text("{}", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    monkeypatch.setenv("HF_HOME", str(profile / "huggingface"))
+    monkeypatch.setenv("KOKOROHF_INSTALLED", "0")
+
+    prepare_installed_profile()
+
+    assert Path.cwd() == profile
+    assert (profile / "presets" / "Default.json").is_file()
+    assert (profile / "hf-renderer.json").is_file() is existing
+
+
+def test_reads_existing_windows_credential(monkeypatch):
+    monkeypatch.setattr(hf_credentials, "sys", SimpleNamespace(platform="win32"))
+    monkeypatch.setattr(hf_credentials, "_api", lambda: None)
+    monkeypatch.setattr(hf_credentials, "_read_token",
+                        lambda _api, target: TOKEN if target == hf_credentials.LEGACY_TARGET else None)
+    assert hf_credentials.saved_token() == TOKEN
+
+
+def test_default_renderer_falls_back_to_existing_space():
+    def get(url):
+        if url.endswith("/whoami-v2"):
+            return {"name": "owner"}
+        if url.endswith("/" + hf_setup.SPACE_NAME):
+            request = httpx.Request("GET", url)
+            raise httpx.HTTPStatusError("missing", request=request, response=httpx.Response(404, request=request))
+        assert url.endswith("/" + hf_setup.LEGACY_SPACE_NAME)
+        return {"private": True, "sdk": "gradio", "subdomain": "owner-old-render",
+                "runtime": {"hardware": {"current": "zero-a10g"}}}
+
+    assert checked_space(get) == (
+        f"owner/{hf_setup.LEGACY_SPACE_NAME}", "https://owner-old-render.hf.space"
+    )
 
 
 class Hub:
@@ -66,15 +117,15 @@ def test_new_space_uploads_only_worker_files(state):
 
 def test_reuse_preserves_existing_space(state):
     api = Hub(exists=True)
-    _, repo = hf_setup.provision(TOKEN, "kokorogui-render", threading.Event(), lambda _: None,
+    _, repo = hf_setup.provision(TOKEN, "kokorohf-render", threading.Event(), lambda _: None,
                                  api=api, probe=lambda *_: None)
-    assert repo == "owner/kokorogui-render" and not api.created and not api.uploads
+    assert repo == "owner/kokorohf-render" and not api.created and not api.uploads
 
 
 def test_public_name_collision_is_never_modified(state):
     api = Hub(exists=True, private=False)
     with pytest.raises(hf_setup.SetupError, match="Choose another name"):
-        hf_setup.provision(TOKEN, "kokorogui-render", threading.Event(), lambda _: None, api=api)
+        hf_setup.provision(TOKEN, "kokorohf-render", threading.Event(), lambda _: None, api=api)
     assert not api.created and not api.uploads and not state.exists()
 
 

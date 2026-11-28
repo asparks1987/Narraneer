@@ -1,4 +1,4 @@
-"""`post.render_async` and `post.prewarm` (kokoro_gui/audio/post.py): renders
+"""`post.render_async` and `post.prewarm` (kokoro_hf/audio/post.py): renders
 on a worker pool whose results reach the memo and the counters only through
 `drain()`. No Qt, no audio device."""
 import threading
@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 import soundfile as sf
 
-from kokoro_gui.audio import post
+from kokoro_hf.audio import post
 
 RATE = 8000
 CONFIG = {"volume": 2.0, "apply_fx": False}

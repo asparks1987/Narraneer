@@ -1,5 +1,5 @@
 """A test-only engine, loaded the way a third-party one is: through the
-`kokorogui.engines` entry point (tests patch `importlib.metadata.entry_points`
+`kokorohf.engines` entry point (tests patch `importlib.metadata.entry_points`
 to hand it out). One module, a model and an adapter, nothing under `qt/`,
 `daw/` or `audio/`: the ENGINE_AGNOSTIC plan's "done when" for C6.
 
@@ -13,11 +13,11 @@ import os
 
 import numpy as np
 
-from kokoro_gui.engine.runner import EngineRunner, ModelBase
-from kokoro_gui.engines.base import (
+from kokoro_hf.engine.runner import EngineRunner, ModelBase
+from kokoro_hf.engines.base import (
     BackendHooksMixin, ConfigField, ConfigFieldType, EngineCapabilities, Synthesis, common_fields,
 )
-from kokoro_gui.engines.voice_store import ReferenceStore
+from kokoro_hf.engines.voice_store import ReferenceStore
 
 ENGINE_ID = "toneclone"
 SAMPLE_RATE = 16000

@@ -1,7 +1,7 @@
-"""Tests for kokoro_gui/qt/timeline_view.py's TimelineView/ClipBlockItem -
+"""Tests for kokoro_hf/qt/timeline_view.py's TimelineView/ClipBlockItem -
 qtbot-only, no full qt_app (QtTTSApp) fixture, mirroring
 test_waveform_view.py's app-independence, since this widget has no
-dependency on the running app - it only needs a kokoro_gui.daw.models.Document."""
+dependency on the running app - it only needs a kokoro_hf.daw.models.Document."""
 import numpy as np
 import pytest
 import shiboken6
@@ -9,16 +9,16 @@ import soundfile as sf
 from PySide6.QtCore import QPointF, Qt
 from PySide6.QtWidgets import QMessageBox
 
-from kokoro_gui.daw.models import Character, Clip, Document, Run, Segment, Track
-from kokoro_gui.qt.selection import SelectionModel
-from kokoro_gui.daw.arrangement import compute_arrangement
-from kokoro_gui.qt.timeline_view import (
+from kokoro_hf.daw.models import Character, Clip, Document, Run, Segment, Track
+from kokoro_hf.qt.selection import SelectionModel
+from kokoro_hf.daw.arrangement import compute_arrangement
+from kokoro_hf.qt.timeline_view import (
     ClipBlockItem, DEFAULT_PIXELS_PER_SECOND, FX_BUTTON_HEIGHT_PX, FX_BUTTON_WIDTH_PX, LANE_HEIGHT_PX,
     MIN_CLIP_WIDTH_PX, RULER_HEIGHT_PX, TimelineView, TimelineWidget, lane_top, seconds_to_x,
 )
 
 # Every ungenerated clip is estimated at this rate, so a clip's width is
-# predictable without generation_stats.json (see kokoro_gui/daw/arrangement.py).
+# predictable without generation_stats.json (see kokoro_hf/daw/arrangement.py).
 CPS = 10.0
 
 
@@ -429,7 +429,7 @@ def test_fx_menu_lists_preset_names_plus_clear_fx(qtbot, monkeypatch):
     view = TimelineView()
     qtbot.addWidget(view)
     monkeypatch.setattr(
-        "kokoro_gui.qt.timeline_view.list_fx_preset_names", lambda: ["Warm", "Telephone"]
+        "kokoro_hf.qt.timeline_view.list_fx_preset_names", lambda: ["Warm", "Telephone"]
     )
     doc, clip, _track = _build_doc_with_one_clip()
     _render(view, doc)
@@ -443,7 +443,7 @@ def test_fx_menu_lists_preset_names_plus_clear_fx(qtbot, monkeypatch):
 def test_fx_menu_preset_action_emits_fx_preset_requested_with_clip_id_and_name(qtbot, monkeypatch):
     view = TimelineView()
     qtbot.addWidget(view)
-    monkeypatch.setattr("kokoro_gui.qt.timeline_view.list_fx_preset_names", lambda: ["Warm"])
+    monkeypatch.setattr("kokoro_hf.qt.timeline_view.list_fx_preset_names", lambda: ["Warm"])
     doc, clip, _track = _build_doc_with_one_clip()
     _render(view, doc)
     block = _clip_block_items(view)[0]
@@ -459,7 +459,7 @@ def test_fx_menu_preset_action_emits_fx_preset_requested_with_clip_id_and_name(q
 def test_fx_menu_clear_fx_action_emits_fx_preset_requested_with_empty_name(qtbot, monkeypatch):
     view = TimelineView()
     qtbot.addWidget(view)
-    monkeypatch.setattr("kokoro_gui.qt.timeline_view.list_fx_preset_names", lambda: [])
+    monkeypatch.setattr("kokoro_hf.qt.timeline_view.list_fx_preset_names", lambda: [])
     doc, clip, _track = _build_doc_with_one_clip(fx_override={"reverb_enabled": True})
     _render(view, doc)
     block = _clip_block_items(view)[0]
@@ -1053,7 +1053,7 @@ def test_fades_draw_as_handle_positions(qtbot, tmp_path):
 
 
 def test_ruler_menu_adds_a_marker_and_a_flag_menu_offers_rename_and_delete(qtbot):
-    from kokoro_gui.daw import markers
+    from kokoro_hf.daw import markers
 
     view = TimelineView()
     qtbot.addWidget(view)
@@ -1079,7 +1079,7 @@ def test_ruler_menu_adds_a_marker_and_a_flag_menu_offers_rename_and_delete(qtbot
 
 
 def test_dragging_a_marker_flag_moves_it_and_shift_drag_sets_a_loop(qtbot):
-    from kokoro_gui.daw import markers
+    from kokoro_hf.daw import markers
 
     view = TimelineView()
     qtbot.addWidget(view)
@@ -1203,8 +1203,8 @@ def _paint(view):
 
 
 def test_a_clip_over_its_target_tints_and_labels_its_fit(qtbot, tmp_path):
-    from kokoro_gui.qt import theme
-    from kokoro_gui.qt.timeline_view import FIT_TINT_TOKENS
+    from kokoro_hf.qt import theme
+    from kokoro_hf.qt.timeline_view import FIT_TINT_TOKENS
 
     view = TimelineView()
     qtbot.addWidget(view)

@@ -1,4 +1,4 @@
-"""Tests for KokoroEngine.generate_clip_audio (kokoro_gui/engine/conversion.py) -
+"""Tests for KokoroEngine.generate_clip_audio (kokoro_hf/engine/conversion.py) -
 the per-clip Generate entry point for the DAW redesign's timeline dock.
 Mirrors tests/test_generate_preview.py's conventions."""
 import asyncio

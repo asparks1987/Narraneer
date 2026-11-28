@@ -12,8 +12,8 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from kokoro_gui.engine.caching import segment_key
-from kokoro_gui.engines import registry
+from kokoro_hf.engine.caching import segment_key
+from kokoro_hf.engines import registry
 
 ENGINES = ["audio8", "dummy", "kokoro", "kokoro_hf", "toneclone"]
 
@@ -33,8 +33,8 @@ def contract_backend(request, isolated_dirs, fake_pipeline, toneclone_plugin, mo
         engine = KokoroEngine()
     elif engine_id == "kokoro_hf":
         import soundfile as sf
-        from kokoro_gui.engine.runner import EngineRunner
-        from kokoro_gui.engines import kokoro_hf
+        from kokoro_hf.engine.runner import EngineRunner
+        from kokoro_hf.engines import kokoro_hf
 
         model = kokoro_hf.RemoteModel()
         output = tmp_path / "space-response.wav"
@@ -47,13 +47,13 @@ def contract_backend(request, isolated_dirs, fake_pipeline, toneclone_plugin, mo
         monkeypatch.setattr(kokoro_hf.hf_setup, "selected_repo", lambda: None)
         engine = EngineRunner(model)
     elif engine_id == "audio8":
-        from kokoro_gui.engines import audio8_tts
+        from kokoro_hf.engines import audio8_tts
 
         monkeypatch.setattr(audio8_tts, "AUDIO8_REFS_DIR", str(tmp_path / "audio8_refs"))
         engine = audio8_tts.Audio8Engine()
         monkeypatch.setattr(engine, "generate_segment", lambda *a, **k: _tone())
     elif engine_id == "dummy":
-        from kokoro_gui.engines.dummy import DummyEngine
+        from kokoro_hf.engines.dummy import DummyEngine
 
         engine = DummyEngine()
     else:

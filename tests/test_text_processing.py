@@ -1,11 +1,11 @@
 """Tests for parse_multispeaker_text, smart_split, extract_text_from_file
 (kokoro_engine.py:459-489, 517-543, 432-457), and find_character_fx_spans
-(kokoro_gui/engine/text_extraction.py's offset-preserving sibling of
+(kokoro_hf/engine/text_extraction.py's offset-preserving sibling of
 parse_multispeaker_text, used by the Qt transcript editor's highlighter)."""
 import pytest
 
-from kokoro_gui.engine import text_extraction
-from kokoro_gui.engine.text_extraction import find_character_fx_spans
+from kokoro_hf.engine import text_extraction
+from kokoro_hf.engine.text_extraction import find_character_fx_spans
 
 
 # --- parse_multispeaker_text ---
@@ -206,7 +206,7 @@ def _fake_epub(monkeypatch, documents, spine=None):
 
 
 def test_extract_sections_epub_titles_from_headings_in_spine_order(tmp_path, monkeypatch):
-    from kokoro_gui.engine.text_extraction import extract_sections
+    from kokoro_hf.engine.text_extraction import extract_sections
 
     _fake_epub(monkeypatch, [
         ("c2", "<html><body><h2>The Storm</h2><p>Rain fell.</p></body></html>"),
@@ -225,7 +225,7 @@ def test_extract_sections_epub_titles_from_headings_in_spine_order(tmp_path, mon
 
 
 def test_extract_sections_pdf_by_outline_page_ranges(tmp_path, monkeypatch):
-    from kokoro_gui.engine.text_extraction import extract_sections
+    from kokoro_hf.engine.text_extraction import extract_sections
 
     class Page:
         def __init__(self, text):
@@ -259,7 +259,7 @@ def test_extract_sections_pdf_by_outline_page_ranges(tmp_path, monkeypatch):
 
 
 def test_extract_sections_pdf_without_outline_and_txt_are_one_section(tmp_path, monkeypatch):
-    from kokoro_gui.engine.text_extraction import extract_sections
+    from kokoro_hf.engine.text_extraction import extract_sections
 
     class Reader:
         def __init__(self, path):
@@ -309,7 +309,7 @@ def test_strip_markup_origin_maps_each_character_back():
 
 
 def test_lexicon_spoken_chains_markup_and_lexicon_spans():
-    from kokoro_gui.engine.lexicon import original_span, spoken
+    from kokoro_hf.engine.lexicon import original_span, spoken
 
     text = "[Alice:Radio]: Mr Nguyen arrived."
     out, spans = spoken(text, {"Nguyen": "Win"}, with_spans=True)

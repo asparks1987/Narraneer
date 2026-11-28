@@ -1,11 +1,11 @@
-"""Tests for kokoro_gui/daw/auto_split.py's `plan_auto_split_clips` and
-kokoro_gui/daw/models.py's `Document.get_character_by_name` (item 7,
+"""Tests for kokoro_hf/daw/auto_split.py's `plan_auto_split_clips` and
+kokoro_hf/daw/models.py's `Document.get_character_by_name` (item 7,
 "Auto-split on generation + combined-vs-separate clip generation", of the
 DAW-for-text remaining-work roadmap). Mirrors tests/daw/test_assign_character.py's
 conventions - plain Python, no Qt."""
-from kokoro_gui.daw.auto_split import plan_auto_split_clips
-from kokoro_gui.daw.models import Character, Document
-from kokoro_gui.engine.text_extraction import find_character_fx_spans
+from kokoro_hf.daw.auto_split import plan_auto_split_clips
+from kokoro_hf.daw.models import Character, Document
+from kokoro_hf.engine.text_extraction import find_character_fx_spans
 
 # ---------------------------------------------------------------------------
 # Document.get_character_by_name
@@ -209,7 +209,7 @@ def test_whitespace_only_gap_is_skipped():
 
 
 def test_pause_marker_before_a_tag_is_left_untagged_and_gaps_the_next_clip():
-    from kokoro_gui.daw.auto_split import plan_pause_gaps
+    from kokoro_hf.daw.auto_split import plan_pause_gaps
 
     alice = Character.from_preset_dict("Alice", {})
     bob = Character.from_preset_dict("Bob", {})
@@ -225,7 +225,7 @@ def test_pause_marker_before_a_tag_is_left_untagged_and_gaps_the_next_clip():
 
 
 def test_inline_pause_marker_splits_the_range():
-    from kokoro_gui.daw.auto_split import plan_pause_gaps
+    from kokoro_hf.daw.auto_split import plan_pause_gaps
 
     alice = Character.from_preset_dict("Alice", {})
     text = "One sentence. [pause:0.5] Another one."
@@ -239,7 +239,7 @@ def test_inline_pause_marker_splits_the_range():
 
 
 def test_text_without_pause_markers_plans_as_before():
-    from kokoro_gui.daw.auto_split import plan_pause_gaps
+    from kokoro_hf.daw.auto_split import plan_pause_gaps
 
     alice = Character.from_preset_dict("Alice", {})
     doc = Document.from_plain_text("Plain narration.", characters=[alice])
@@ -254,7 +254,7 @@ def test_text_without_pause_markers_plans_as_before():
 
 
 def test_plan_tag_fx_maps_each_triple_inside_a_tagged_span_to_its_fx():
-    from kokoro_gui.daw.auto_split import plan_tag_fx
+    from kokoro_hf.daw.auto_split import plan_tag_fx
 
     alice = Character.from_preset_dict("Alice", {})
     bob = Character.from_preset_dict("Bob", {})
@@ -270,7 +270,7 @@ def test_plan_tag_fx_maps_each_triple_inside_a_tagged_span_to_its_fx():
 
 
 def test_assign_character_command_sets_and_undoes_clip_overrides():
-    from kokoro_gui.daw.undo import AssignCharacterCommand
+    from kokoro_hf.daw.undo import AssignCharacterCommand
 
     alice = Character.from_preset_dict("Alice", {})
     doc = Document.from_plain_text("[Alice:Radio]: Hi.", characters=[alice])
