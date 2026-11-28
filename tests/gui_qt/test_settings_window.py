@@ -103,6 +103,19 @@ def test_threads_are_per_engine(qt_app, window):
     assert qt_app.engine_settings("audio8")["num_threads"] == 1
 
 
+def test_audio8_zero_gpu_route_is_saved_per_engine(qt_app, window):
+    form = window.engine_forms["audio8"]
+    location = form.widget_for("render_location")
+    location.setCurrentIndex(location.findData("zerogpu"))
+    form.widget_for("space_batch_size").setValue(16)
+    window.apply()
+
+    settings = qt_app.engine_settings("audio8")
+    assert settings["render_location"] == "zerogpu"
+    assert settings["space_batch_size"] == 16
+    assert "render_location" not in qt_app.engine_settings("kokoro")
+
+
 def test_the_segment_cache_is_shared(qt_app, window):
     window.shared_performance_form.widget_for("caching").setChecked(False)
     window.apply()

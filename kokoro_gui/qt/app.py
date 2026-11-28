@@ -935,6 +935,8 @@ class QtTTSApp(SubprojectsMixin, QMainWindow):
         self.settings_window_action.setToolTip("Program and project settings: generation, performance, "
                                                "pacing, tracks, timecode.")
         self.options_menu.addAction(self.settings_window_action)
+        if os.name == "nt":
+            self.options_menu.addAction(self._action("Hugging Face Space…", self.open_hugging_face_setup))
         self.options_menu.addSeparator()
         self.device_menu = self.options_menu.addMenu("Device")
         self.device_group = QActionGroup(self)
@@ -1413,6 +1415,8 @@ class QtTTSApp(SubprojectsMixin, QMainWindow):
             "trim_silence": gen_state["trim_silence"],
             "lexicon": self.settings.get("lexicon", {}),
         }
+        if engine.get("render_location") == "zerogpu" and self.project_dir:
+            config["project_dir"] = self.project_dir
         if self.settings_dock.apply_fx_enabled():
             config.update(self.fx_dock.project_fx_state())
         return config
@@ -1859,6 +1863,22 @@ class QtTTSApp(SubprojectsMixin, QMainWindow):
         self.schedule_save()
 
     # --- Options: settings window ---------------------------------------------
+
+    def open_hugging_face_setup(self):
+        if self.is_busy():
+            self.set_status("Finish or cancel the current job before changing the renderer.", "warning")
+            return
+        from kokoro_gui.qt.hf_setup_dialog import HuggingFaceSetupDialog
+
+        dialog = HuggingFaceSetupDialog(self)
+        dialog.exec()
+        if dialog.connected:
+            self.set_engine_setting("audio8", "render_location", "zerogpu")
+            self.set_engine_setting("audio8", "space_batch_size", 16)
+            self.set_status("Your private Audio8 renderer is connected.", "success")
+        elif dialog.disconnected:
+            self.set_engine_setting("audio8", "render_location", "local")
+            self.set_status("Hugging Face disconnected. Audio8 is using local rendering.")
 
     def open_settings_window(self, page: str | None = None):
         """Options > Settings...: the program and project settings
@@ -3319,6 +3339,8 @@ class QtTTSApp(SubprojectsMixin, QMainWindow):
                 if character.preset_data.get(key) not in (None, ""):
                     state[key] = character.preset_data[key]
         extra_config = {
+            **engine,
+            "project_dir": self.project_dir,
             "volume": state["volume"],
             "pitch": state["pitch"],
             "normalize": state["normalize"],

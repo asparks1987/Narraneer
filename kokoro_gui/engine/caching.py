@@ -39,6 +39,7 @@ model-specific piece of this otherwise-generic pipeline.
 import hashlib
 import os
 import re
+import tempfile
 
 import numpy as np
 import soundfile as sf
@@ -266,6 +267,18 @@ def _write_audio(path, audio, sample_rate, label):
         sf.write(path, audio, sample_rate)
 
 
+def _write_audio_atomically(path, write):
+    """Make a completed segment visible to a subsequent render all at once."""
+    fd, temp_path = tempfile.mkstemp(dir=os.path.dirname(path), suffix=os.path.splitext(path)[1])
+    os.close(fd)
+    try:
+        write(temp_path)
+        os.replace(temp_path, path)
+    finally:
+        if os.path.exists(temp_path):
+            os.remove(temp_path)
+
+
 def _audio_duration_s(path, sample_rate):
     try:
         return float(sf.info(path).duration)
@@ -328,6 +341,7 @@ class CachingMixin:
         raw_output = key_naming or bool(config.get("raw_output", False))
         fmt = _output_format(config)
         predicted_texts = split_segments(text, config)
+        stream = getattr(self.model, "iter_space_synthesis", None) if config.get("_audio8_space_run") else None
         take = int(config.get("take", 0) or 0)
         engine_version = self.engine_version()
 
@@ -336,6 +350,7 @@ class CachingMixin:
         cache_ext = "wav"
         cached_segments = []  # [(graphemes, audio), ...]
         hit_paths = None
+        resume_paths = {}
 
         if key_naming:
             cache_dir = config["out_dir"]
@@ -365,6 +380,8 @@ class CachingMixin:
                 # marker gone) also lands here through the `all(...)` check
                 # failing: those files get overwritten under this same key,
                 # which is what a resume of the same inputs should do.
+                if stream:
+                    resume_paths = {i: path for i, path in enumerate(expected) if os.path.isfile(path)}
                 break
         elif use_cache:
             cache_dir = runtime.CACHE_DIR
@@ -377,14 +394,19 @@ class CachingMixin:
                         f_path = os.path.join(cache_dir, f"{cache_hash}_{i}.wav")
                         if not os.path.exists(f_path):
                             all_exist = False
+                            if stream:
+                                continue
                             break
                         audio_data, _ = sf.read(f_path)
                         loaded.append((seg_text, audio_data))
+                        if stream:
+                            resume_paths[i] = f_path
                     if all_exist and loaded:
                         cached_segments = loaded
             except Exception as e:
                 print(f"Cache check error: {e}")
                 cached_segments = []
+                resume_paths = {}
 
         def result(path, graphemes, duration, raw_audio=None, words=None):
             # Onset/tail come from the raw model output (what the post stage
@@ -425,12 +447,38 @@ class CachingMixin:
             else:
                 path = os.path.join(config["out_dir"], f"{base_name}_{sub_idx}.{fmt}")
                 processed_audio = raw_audio if raw_output else self.process_audio(raw_audio, sample_rate, config)
-            _write_audio(path, processed_audio, sample_rate, type(self).__name__)
+            if stream:
+                _write_audio_atomically(path, lambda temp: _write_audio(
+                    temp, processed_audio, sample_rate, type(self).__name__,
+                ))
+            else:
+                _write_audio(path, processed_audio, sample_rate, type(self).__name__)
             return result(path, graphemes, len(processed_audio) / float(sample_rate), raw_audio=raw_audio,
                           words=words)
 
         try:
-            if cached_segments:
+            if stream:
+                synth_config = {**config, "speed": eff_speed, "lang_code": lang_code}
+                missing = [piece for i, piece in enumerate(predicted_texts) if i not in resume_paths]
+                syntheses = stream(missing, synth_config) if missing else iter(())
+                for sub_idx, piece in enumerate(predicted_texts):
+                    if self.cancel_event.is_set():
+                        return []
+                    existing = resume_paths.get(sub_idx)
+                    if existing and key_naming:
+                        chunk_files.append(result(existing, piece, _audio_duration_s(existing, sample_rate)))
+                    else:
+                        audio = (sf.read(existing, dtype="float32")[0] if existing
+                                 else next(syntheses).audio)
+                        if self.cancel_event.is_set():
+                            return []
+                        if use_cache and cache_hash and not key_naming and not existing:
+                            path = os.path.join(cache_dir, f"{cache_hash}_{sub_idx}.wav")
+                            _write_audio_atomically(path, lambda temp: sf.write(temp, audio, sample_rate, subtype="FLOAT"))
+                        chunk_files.append(process_and_save(piece, audio))
+                    if progress_callback:
+                        progress_callback(len(piece), piece)
+            elif cached_segments:
                 for graphemes, audio in cached_segments:
                     if self.cancel_event.is_set():
                         break
@@ -440,15 +488,22 @@ class CachingMixin:
                     sub_idx += 1
             else:
                 synth_config = {**config, "voice": config["voice"], "speed": eff_speed, "lang_code": lang_code}
-                for piece in predicted_texts:
+                batch_syntheses = None
+                if len(predicted_texts) > 1 and getattr(self.model, "supports_batch_synthesis", False):
+                    batch_syntheses = self._synthesize_batch(predicted_texts, synth_config)
+
+                for piece_index, piece in enumerate(predicted_texts):
                     if self.cancel_event.is_set():
                         break
-                    # One model call per piece. The model concatenates
-                    # whatever it produces for the piece (KPipeline cuts at
-                    # ~510 phoneme tokens), so the file count is always the
-                    # predicted count. The result's text is the piece, not
-                    # the model's graphemes.
-                    synthesis = self._synthesize(piece, synth_config)
+                    # Each piece retains its own output file and cache entry.
+                    # Audio8 may have synthesized several compatible pieces
+                    # together above; the result's text is still the piece,
+                    # not model-generated graphemes.
+                    synthesis = (
+                        batch_syntheses[piece_index]
+                        if batch_syntheses is not None
+                        else self._synthesize(piece, synth_config)
+                    )
                     audio = np.asarray(to_numpy(synthesis.audio), dtype=np.float32).reshape(-1)
                     if self.cancel_event.is_set() or not len(audio):
                         break

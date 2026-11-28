@@ -1,0 +1,121 @@
+"""Publish just the render worker to the user's private, free ZeroGPU Space."""
+import argparse
+from getpass import getpass
+from pathlib import Path
+import threading
+import time
+
+import httpx
+import requests
+from huggingface_hub import CommitOperationAdd, HfApi, get_token, login
+from huggingface_hub.errors import RepositoryNotFoundError
+
+ROOT = Path(__file__).resolve().parents[1]
+FILES = ["app.py", "audio8_worker.py", "README.md", "requirements.txt", "packages.txt"]
+
+
+def retry_connection(action):
+    for attempt in range(6):
+        try:
+            return action()
+        except (requests.ConnectionError, requests.Timeout, httpx.TransportError):
+            if attempt == 5:
+                raise
+            print("Connection interrupted. Retrying...", flush=True)
+            time.sleep(min(2 ** attempt, 4))
+
+
+def smoke_test():
+    import soundfile as sf
+    from kokoro_gui.engines.audio8_hf import Audio8SpaceRun
+
+    reference_text = "The remote renderer is ready. This synthetic recording checks voice cloning and pacing."
+    with Audio8SpaceRun(threading.Event(), batch_size=2) as run:
+        run._connect()
+        wav, words = run._call("/render", reference_text, "af_heart", 1)
+        sample = sf.info(wav)
+        if sample.samplerate != 24000 or sample.frames <= 0 or not words:
+            raise RuntimeError("The Kokoro test returned incomplete audio or timings.")
+        print(f"Kokoro smoke test passed. Generated {sample.duration:.2f}s of speech.", flush=True)
+        pieces = list(run.render(["The Audio8 Space is ready.", "This is a second test of the cloned voice."],
+                                 wav, reference_text,
+                                 dict(max_new_tokens=400, temperature=0.8, top_p=0.95, top_k=50)))
+        audio_seconds = sum(len(piece) for piece in pieces) / 44100
+        print(f"Audio8 GPU test passed on {run.gpu_name}. Generated {audio_seconds:.2f}s of speech "
+              f"using {run.gpu_seconds:.2f}s of measured GPU work.", flush=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--check", action="store_true", help="Verify the existing Space without uploading.")
+    parser.add_argument("--existing", action="store_true", help="Update the existing Space only.")
+    parser.add_argument("--smoke", action="store_true", help="Test the published worker without uploading.")
+    args = parser.parse_args()
+    if args.smoke:
+        smoke_test()
+        return
+    api = HfApi()
+    if not get_token():
+        if args.existing or args.check:
+            raise SystemExit("Sign in with hf auth login using a token with write access to your renderer.")
+        token = getpass("Paste your Hugging Face write token here (hidden): ").strip()
+        if not token:
+            raise SystemExit("Setup stopped because the token was empty.")
+        retry_connection(lambda: login(token=token, add_to_git_credential=False))
+    def identity():
+        response = httpx.get(f"{api.endpoint}/api/whoami-v2",
+                             headers={"Authorization": f"Bearer {get_token()}"}, timeout=12)
+        response.raise_for_status()
+        return response.json()["name"]
+
+    repo = f"{retry_connection(identity)}/kokorogui-render"
+    try:
+        info = retry_connection(lambda: api.space_info(repo, timeout=12))
+    except RepositoryNotFoundError:
+        if args.existing or args.check:
+            raise RuntimeError(f"Cannot find {repo} using this login. Verify the Space and token permissions.") from None
+        api.create_repo(repo, repo_type="space", private=True, space_sdk="gradio",
+                        space_hardware="zero-a10g")
+        info = retry_connection(lambda: api.space_info(repo, timeout=12))
+    runtime = info.runtime or retry_connection(lambda: api.get_space_runtime(repo))
+    if (not info.private or info.sdk != "gradio"
+            or (runtime.requested_hardware or runtime.hardware) != "zero-a10g"):
+        raise RuntimeError(f"{repo} must be a private Gradio Space configured for ZeroGPU.")
+    files = {entry.rfilename for entry in info.siblings or []}
+    if files - set(FILES) - {".gitattributes"}:
+        raise RuntimeError(f"{repo} contains other files. Setup stopped before uploading.")
+    print(f"{repo} is private on ZeroGPU. Revision {info.sha}, status {runtime.stage}.", flush=True)
+    if args.check:
+        return
+    worker_dir = ROOT / "deploy" / "zerogpu"
+    commit = api.create_commit(
+        repo_id=repo, repo_type="space", parent_commit=info.sha,
+        operations=[CommitOperationAdd(path_in_repo=name, path_or_fileobj=worker_dir / name) for name in FILES],
+        commit_message="Add Audio8 voice cloning to the KokoroGUI renderer",
+    )
+    print(f"Published worker revision {commit.oid}.", flush=True)
+    print(f"https://huggingface.co/spaces/{repo}", flush=True)
+    deadline = time.monotonic() + 1800
+    previous = None
+    while time.monotonic() < deadline:
+        runtime = retry_connection(lambda: api.get_space_runtime(repo))
+        if runtime.stage != previous:
+            print(f"Space status: {runtime.stage}", flush=True)
+            previous = runtime.stage
+        if runtime.stage == "RUNNING" and runtime.hardware == "zero-a10g":
+            break
+        if runtime.stage in ("BUILD_ERROR", "RUNTIME_ERROR", "CONFIG_ERROR", "PAUSED"):
+            raise RuntimeError("Open the Space logs at the URL above for details.")
+        time.sleep(10)
+    else:
+        raise RuntimeError("Space is still starting. Check the Space logs at the URL above.")
+    smoke_test()
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (requests.ConnectionError, requests.Timeout, httpx.TransportError):
+        raise SystemExit("Hugging Face connection failed.\n"
+                         "Test from PowerShell: curl.exe -i https://huggingface.co/api/whoami-v2\n"
+                         "An HTTP 401 confirms the login endpoint is reachable. Then rerun setup.") from None

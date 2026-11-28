@@ -184,4 +184,9 @@ cython_debug/
 document.json
 document.tbaw
 config_qt.json
+/hf-renderer.json
+/dist/
+/.torchinductor/
+/.triton/
+/.venv-*/
 /characters/

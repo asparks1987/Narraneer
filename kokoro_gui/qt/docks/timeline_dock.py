@@ -971,6 +971,9 @@ class TimelineDock(QDockWidget):
                         {"clip_id": cid, "success": False, "results": [], "error": str(e), "cancelled": False}
                         for cid, _text, _cfg in group
                     ]
+                if group[0][2].get("render_location") == "zerogpu":
+                    for outcome in group_outcomes:
+                        outcome["zerogpu"] = True
                 with self._batch_progress_lock:
                     outcomes.extend(group_outcomes)
                     remaining[0] -= 1
@@ -1020,3 +1023,8 @@ class TimelineDock(QDockWidget):
             self.app.schedule_word_alignment(succeeded_ids)
 
         self.batchGenerationFinished.emit(len(succeeded_ids), len(failed_ids), failed_ids)
+        space_error = next((outcome["error"] for outcome in pending
+                            if outcome.get("zerogpu") and not outcome["success"]
+                            and not outcome.get("cancelled") and outcome.get("error")), None)
+        if space_error:
+            self.app.set_status(f"Generated {len(succeeded_ids)} clips. {space_error}", "error")

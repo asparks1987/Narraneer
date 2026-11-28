@@ -137,5 +137,25 @@ class EngineRunner(
                 return self.model.synthesize(*args)
         return self.model.synthesize(*args)
 
+    def _synthesize_batch(self, texts, config, cancellable=True):
+        """Synthesize compatible pieces as one model batch when supported.
+
+        Engines without an explicit batch implementation retain the original
+        one-piece-at-a-time behavior. Audio8 overrides this through its model
+        adapter, while the surrounding cache/write pipeline stays unchanged.
+        """
+        batch_fn = getattr(self.model, "synthesize_batch", None)
+        if not callable(batch_fn):
+            return [self._synthesize(text, config, cancellable=cancellable) for text in texts]
+        params = dict(config)
+        if cancellable:
+            params["cancel_event"] = self.cancel_event
+        args = (list(texts), config.get("voice"), config.get("speed", 1.0),
+                config.get("lang_code"), params)
+        if getattr(self.model, "concurrency", "per_thread") == "shared":
+            with self._shared_lock:
+                return batch_fn(*args)
+        return batch_fn(*args)
+
     def cancel(self):
         self.cancel_event.set()

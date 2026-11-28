@@ -1,0 +1,226 @@
+import asyncio
+from concurrent.futures import ThreadPoolExecutor
+from importlib import import_module
+from io import BytesIO
+import json
+from pathlib import Path
+import sys
+import threading
+from types import SimpleNamespace
+from zipfile import ZipFile
+
+import numpy as np
+import pytest
+import soundfile as sf
+
+from kokoro_gui.engines import audio8_tts
+from kokoro_gui.engines.audio8_hf import Audio8SpaceError, Audio8SpaceRun, MODEL_REVISION, PROTOCOL, checked_space
+
+
+OPTIONS = dict(max_new_tokens=1024, temperature=0.8, top_p=0.95, top_k=50)
+
+
+def test_space_preflight_requires_private_zero_gpu():
+    metadata = {"private": True, "sdk": "gradio", "subdomain": "me-kokorogui-render",
+                "runtime": {"stage": "RUNNING", "hardware": {"current": "zero-a10g"}}}
+
+    def get(url):
+        return {"name": "me"} if url.endswith("/whoami-v2") else metadata
+
+    assert checked_space(get) == ("me/kokorogui-render", "https://me-kokorogui-render.hf.space")
+    metadata["private"] = False
+    with pytest.raises(Audio8SpaceError, match="private Gradio Space"):
+        checked_space(get)
+
+
+def test_space_coalesces_clips_and_checks_response(tmp_path, monkeypatch):
+    voice = tmp_path / "ref.wav"
+    sf.write(voice, np.ones(100, dtype=np.float32), 44100)
+    calls = []
+    pending = threading.Barrier(2)
+
+    with Audio8SpaceRun(threading.Event(), batch_size=2) as run:
+        monkeypatch.setattr(run, "_connect", lambda: setattr(run, "_client", object()))
+
+        def call(endpoint, *args):
+            calls.append((endpoint, args))
+            if endpoint == "/audio8_reference":
+                return {"protocol": PROTOCOL, "reference_id": "ref-1", "gpu_seconds": 0.1}
+            texts, options, reference = args
+            assert options == OPTIONS and reference == "ref-1"
+            path = Path(run._downloads.name) / "audio8.zip"
+            with ZipFile(path, "w") as bundle:
+                for i, piece in enumerate(texts):
+                    wav = BytesIO()
+                    sf.write(wav, np.ones(len(piece), dtype=np.float32), 44100, format="WAV", subtype="FLOAT")
+                    bundle.writestr(f"{i}.wav", wav.getvalue())
+            return str(path), {"protocol": PROTOCOL, "model_revision": MODEL_REVISION, "gpu": "test GPU",
+                               "gpu_seconds": 0.5, "items": [{"wav_index": i, "samples": len(piece)}
+                                                            for i, piece in enumerate(texts)]}
+
+        monkeypatch.setattr(run, "_call", call)
+
+        def render(piece):
+            pending.wait()
+            return list(run.render([piece], str(voice), "Reference transcript.", OPTIONS))[0]
+
+        with ThreadPoolExecutor(2) as pool:
+            assert [len(a) for a in pool.map(render, ["First", "Second"])] == [5, 6]
+        assert [len(a) for a in run.render(["Third"], str(voice), "Reference transcript.", OPTIONS)] == [5]
+        assert [endpoint for endpoint, _ in calls] == ["/audio8_reference", "/audio8_render", "/audio8_render"]
+        assert len(calls[1][1][0]) == 2
+        assert run.gpu_seconds == pytest.approx(1.1)
+        assert not list(Path(run._downloads.name).glob("*.zip"))
+        run._client = None
+
+
+def test_interrupted_space_clip_resumes_without_loading_local_model(tmp_path, monkeypatch):
+    def fail_local(*_args, **_kwargs):
+        pytest.fail("ZeroGPU should never load the local model")
+
+    monkeypatch.setattr(audio8_tts, "_get_model", fail_local)
+    monkeypatch.setattr(audio8_tts, "AUDIO8_REFS_DIR", str(tmp_path / "refs"))
+    engine = audio8_tts.Audio8Engine()
+    ref_dir = tmp_path / "engines" / "audio8" / "refs"
+    ref_dir.mkdir(parents=True)
+    voice = ref_dir / "my-project-voice.wav"
+    sf.write(voice, np.ones(100, dtype=np.float32), 44100)
+    voice.with_suffix(".txt").write_text("Project reference.", encoding="utf-8")
+    out = tmp_path / "out"
+    config = dict(voice=voice.stem, lang_code="English", engine_id="audio8", render_location="zerogpu",
+                  space_batch_size=1, project_dir=str(tmp_path), out_dir=str(out), format="wav",
+                  segment_naming="cache_key", segment_target_words=5)
+    text = "The first sentence contains words. The second sentence contains more words."
+    attempted = []
+    interrupt = True
+
+    def render_batch(self, batch):
+        assert batch[0].voice == str(voice)
+        assert batch[0].transcript == "Project reference."
+        attempted.extend(item.text for item in batch)
+        if interrupt and len(attempted) == 2:
+            raise Audio8SpaceError("Synthetic quota failure")
+        return [np.ones(200, np.float32) for _ in batch]
+
+    monkeypatch.setattr(Audio8SpaceRun, "_render_batch", render_batch)
+    try:
+        assert asyncio.run(engine.init_pipeline_async("English", "cuda"))
+        with pytest.raises(Audio8SpaceError, match="Synthetic quota failure"):
+            asyncio.run(engine.generate_clip_audio((0, text, config)))
+        assert len(list(out.glob("*.wav"))) == 1
+        assert not list(out.glob("*.reserved"))
+        first, missing = attempted
+        interrupt = False
+        results = asyncio.run(engine.generate_clip_audio((0, text, config)))
+        assert attempted == [first, missing, missing]
+        assert [part["text"] for part in results] == [first, missing]
+        assert all(sf.info(part["path"]).samplerate == 44100 for part in results)
+    finally:
+        engine.worker.stop()
+
+
+def test_space_poll_cancels_pending_job():
+    cancel = threading.Event()
+    cancelled = []
+
+    class PendingJob:
+        def done(self):
+            cancel.set()
+            return False
+
+        def cancel(self):
+            cancelled.append(True)
+
+    class Client:
+        def submit(self, *args, **kwargs):
+            return PendingJob()
+
+        def close(self):
+            pass
+
+    with Audio8SpaceRun(cancel) as run:
+        run._client = Client()
+        with pytest.raises(Audio8SpaceError, match="cancelled"):
+            run._call("/audio8_render")
+    assert cancelled == [True]
+
+
+def test_worker_gradio_contract(tmp_path, monkeypatch):
+    gr = pytest.importorskip("gradio")
+    import torch
+    from gradio.state_holder import SessionState
+
+    monkeypatch.setitem(sys.modules, "spaces", SimpleNamespace(GPU=lambda **_: lambda fn: fn))
+    worker = import_module("deploy.zerogpu.audio8_worker")
+    monkeypatch.setenv("GRADIO_TEMP_DIR", str(tmp_path))
+    monkeypatch.setattr(torch.cuda, "get_device_name", lambda: "test GPU")
+
+    class Inputs(dict):
+        __getattr__ = dict.__getitem__
+
+        def to(self, device):
+            return self
+
+    class Audio:
+        shape = (1, 1, 2048)
+
+        def to(self, device):
+            return self
+
+    class Model:
+        config = SimpleNamespace(codec_frame_size=2048, max_seq_len=2048)
+
+        def to(self, device):
+            return self
+
+        def eval(self):
+            return self
+
+        def load_codec(self, **kwargs):
+            pass
+
+        def encode_audio(self, audio, lengths):
+            return torch.zeros((1, 10, 1), dtype=torch.long), torch.tensor([1])
+
+        def generate(self, **kwargs):
+            return SimpleNamespace(codes=None, finished=torch.tensor([True, False]))
+
+        def decode_audio(self, codes):
+            return torch.ones((2, 24), dtype=torch.float32), torch.tensor([24, 24])
+
+    def processor(text, **kwargs):
+        mask = torch.ones((1, 2), dtype=torch.long)
+        return Inputs(prefix_input_ids=mask, suffix_input_ids=mask,
+                      prefix_attention_mask=mask, suffix_attention_mask=mask,
+                      reference_audio_values=Audio(), reference_audio_lengths=Audio())
+
+    monkeypatch.setattr(worker, "AutoModel", SimpleNamespace(from_pretrained=lambda *a, **k: Model()))
+    monkeypatch.setattr(worker, "AutoProcessor", SimpleNamespace(from_pretrained=lambda *a, **k: processor))
+    voice = tmp_path / "synthetic.wav"
+    sf.write(voice, np.ones(100, dtype=np.float32), 24000)
+    with gr.Blocks(analytics_enabled=False) as demo:
+        worker.add_audio8_endpoints()
+
+    functions = {fn.api_name: fn for fn in demo.fns.values()}
+    state = SessionState(demo)
+
+    async def check():
+        health = await demo.process_api(functions["audio8_status"], [], state=state)
+        status = json.loads(health["data"][0])
+        assert status["model_revision"] == MODEL_REVISION and status["protocol"] == PROTOCOL
+        ref_input = {"path": str(voice), "meta": {"_type": "gradio.FileData"}}
+        prepared = await demo.process_api(functions["audio8_reference"], [ref_input, "Synthetic voice.", None],
+                                          state=state)
+        assert prepared["data"][0] is None
+        ref_id = prepared["data"][1].model_dump()["reference_id"]
+        args = [["One.", "Two."], OPTIONS, ref_id, None]
+        result = await demo.process_api(functions["audio8_render"], args, state=state)
+        file, info = result["data"]
+        assert info.model_dump()["items"] == [{"samples": 24, "wav_index": 0}, {"error": "token_limit"}]
+        with ZipFile(file["path"]) as bundle:
+            assert bundle.namelist() == ["0.wav"]
+            assert sf.info(BytesIO(bundle.read("0.wav"))).samplerate == 44100
+        with pytest.raises(gr.Error, match="AUDIO8_REFERENCE_EXPIRED"):
+            await demo.process_api(functions["audio8_render"], args, state=SessionState(demo))
+
+    asyncio.run(check())

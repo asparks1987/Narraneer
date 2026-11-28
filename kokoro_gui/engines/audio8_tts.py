@@ -14,15 +14,15 @@ patch them. Two things differ from both other backends:
 
 1. Output is 44.1kHz, not Kokoro/Dummy's 24000Hz (`Audio8Model.sample_rate`,
    which the runner exposes as `SAMPLE_RATE`).
-2. The model is "shared", not one per worker thread the way Kokoro's
-   `KPipeline` is - see `_get_model` below for why; the runner serializes
-   `synthesize` calls.
+2. The model pool contains independent replicas because the model mutates
+   per-generation caches. The runner lets calls through concurrently and the
+   pool assigns each job an exclusive replica.
 
 `transformers` itself is only imported inside `_get_model()`, not at this
 module's top level - though it's already an indirect hard dependency of
 this app regardless (the `kokoro` package imports it internally), so that
 isn't actually deferring much on its own. What genuinely stays deferred
-until `init_pipeline_async`/first generation: `AutoModel.from_pretrained(...)`
+until the first local generation: `AutoModel.from_pretrained(...)`
 actually running - the network fetch (first run) and the model weights
 landing in memory - so a user who never switches to this engine never pays
 that cost merely by the `kokoro_gui.engines` package registering it at
@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import os
 import threading
+from contextlib import contextmanager
 from typing import Optional
 
 import numpy as np
@@ -45,10 +46,16 @@ from kokoro_gui.engines.base import (
     BackendHooksMixin, ConfigField, ConfigFieldType, EngineCapabilities, Synthesis, common_fields,
 )
 from kokoro_gui.engines.registry import register_engine
+from kokoro_gui.engines.audio8_hf import Audio8SpaceRun
 from kokoro_gui.engines.voice_store import ReferenceStore
 
 TTS_MODEL_ID = "Audio8/Audio8-TTS-Preview-0.6b"
 SAMPLE_RATE = 44100
+# Worker threads handle queueing, reference-code preparation, file I/O and
+# post-processing. Expose the machine's logical CPU count instead of the old
+# fixed limit of four so users can tune that work for their system.
+AUDIO8_MAX_THREADS = max(1, os.cpu_count() or 4)
+AUDIO8_MAX_GPU_WORKERS = 4
 
 # Where a `.tbaw` project keeps the references it bundles (relative to the
 # project dir; Claude/old/PLAN_tbaw_bundle.md section 2).
@@ -108,24 +115,48 @@ Audio8ReferenceStore = ReferenceStore("audio8", global_dir=lambda: AUDIO8_REFS_D
 
 # --- Shared model singleton -------------------------------------------------
 #
-# A 0.6B-parameter model loaded once per worker thread (Kokoro's KPipeline
-# convention) would multiply GPU/RAM use by `num_threads` for zero benefit -
-# unlike KPipeline, nothing about loading this model is thread-specific.
-# Instead it's loaded once, process-wide, and every thread's generation call
-# is serialized through `_model_lock` - safe (no concurrent `.generate()`
-# calls into one model instance) at the cost of chunk generation itself not
-# actually parallelizing across `num_threads` (I/O and pre/post-processing
-# still overlap). See `Audio8BackendAdapter.get_config_schema`'s lower
-# `num_threads` max, which reflects that.
-_model_lock = threading.Lock()
+# The model pool is loaded process-wide. Each replica is used by only one
+# generation call at a time because Audio8 mutates generation caches on the
+# model instance. Separate replicas allow true concurrent GPU jobs without
+# sharing those mutable caches.
+_model_lock = threading.RLock()
 _model = None
 _processor = None
+_model_device = None
+_model_pool = []
+_model_pool_busy = []
+_model_pool_cv = threading.Condition()
 
 
-def _get_model():
-    global _model, _processor
+def _resolve_device(device=None):
+    """Resolve the GUI device setting to a torch device.
+
+    Audio8 used to ignore the device passed by EngineRunner, which left the
+    model and all generation tensors on CPU even when the application was set
+    to CUDA. Keep ``auto`` conservative and fall back to CPU when CUDA is not
+    available (for example on a CPU-only machine or a CPU-only torch wheel).
+    """
+    import torch
+
+    requested = str(device or "auto").lower()
+    if requested == "cuda":
+        if not torch.cuda.is_available():
+            raise RuntimeError("Audio8 was configured for CUDA, but torch reports no CUDA device.")
+        return torch.device("cuda")
+    if requested == "auto" and torch.cuda.is_available():
+        return torch.device("cuda")
+    return torch.device("cpu")
+
+
+def _get_model(device=None):
+    global _model, _processor, _model_device, _model_pool
     with _model_lock:
+        target_device = _resolve_device(device if device is not None else _model_device)
         if _model is not None:
+            if _model_device != target_device:
+                for pooled_model in _model_pool:
+                    pooled_model.to(target_device)
+                _model_device = target_device
             return _model, _processor
         try:
             from transformers import AutoModel, AutoProcessor
@@ -136,32 +167,167 @@ def _get_model():
             ) from e
         try:
             processor = AutoProcessor.from_pretrained(TTS_MODEL_ID, trust_remote_code=True)
-            model = AutoModel.from_pretrained(TTS_MODEL_ID, trust_remote_code=True)
+            model = _load_model_instance(AutoModel, target_device)
         except Exception as e:
             raise RuntimeError(f"Failed to load {TTS_MODEL_ID}: {e}") from e
-        _model, _processor = model, processor
+        _model, _processor, _model_device = model, processor, target_device
+        with _model_pool_cv:
+            _model_pool[:] = [model]
+            _model_pool_busy[:] = [False]
+            _model_pool_cv.notify_all()
         return _model, _processor
 
 
+def _enable_fast_attention(model):
+    """Prefer fused CUDA SDPA kernels for Audio8's autoregressive steps.
+
+    The Audio8 Preview remote model wraps its decode-time slow step in an
+    explicit ``SDPBackend.MATH`` context. On CUDA this bypasses Flash/Efficient
+    Attention and is dramatically slower. Replace that context factory in the
+    loaded remote module with an ordered CUDA preference that still includes
+    MATH as a correctness fallback. The model's weights and sampling settings
+    are unchanged.
+    """
+    if getattr(model, "device", None) is None or model.device.type != "cuda":
+        return
+    try:
+        import torch
+
+        module = __import__(model.__class__.__module__, fromlist=["sdpa_kernel"])
+        if getattr(module, "_kokorogui_fast_sdpa", False):
+            return
+        attention = torch.nn.attention
+        module.sdpa_kernel = lambda _requested: attention.sdpa_kernel([
+            attention.SDPBackend.FLASH_ATTENTION,
+            attention.SDPBackend.EFFICIENT_ATTENTION,
+            attention.SDPBackend.MATH,
+        ])
+        module._kokorogui_fast_sdpa = True
+    except Exception as e:
+        # Keep the stock remote implementation if a future torch/model pair
+        # does not expose the attention API used by this optimization.
+        print(f"Audio8 fast attention unavailable; using default SDPA: {e}")
+
+
+def _enable_fast_sampling(model):
+    """Replace Audio8's full-vocabulary sort with an equivalent top-k pass.
+
+    The remote implementation sorts all ~155k vocabulary scores on every
+    frame, although it immediately discards everything after top-k (50 by
+    default). ``topk`` plus the same cumulative-probability cutoff preserves
+    the candidate distribution while avoiding that O(V log V) sort.
+    """
+    try:
+        import torch
+
+        module = __import__(model.__class__.__module__, fromlist=[
+            "ArkttsLegacyTopKTopPLogitsProcessor",
+        ])
+        processor_class = module.ArkttsLegacyTopKTopPLogitsProcessor
+        if getattr(processor_class, "_kokorogui_fast_sampling", False):
+            return
+
+        def _fast_call(self, input_ids, scores):
+            del input_ids
+            k = min(self.top_k, scores.shape[-1])
+            top_scores, top_indices = torch.topk(scores, k, dim=-1)
+            cumulative = torch.cumsum(torch.softmax(top_scores, dim=-1), dim=-1)
+            keep = cumulative <= self.top_p
+            keep[..., 0] = True
+            allowed = torch.zeros_like(scores, dtype=torch.bool)
+            allowed.scatter_(1, top_indices, keep)
+            return scores.masked_fill(~allowed, float("-inf"))
+
+        processor_class.__call__ = _fast_call
+        processor_class._kokorogui_fast_sampling = True
+    except Exception as e:
+        print(f"Audio8 fast sampling unavailable; using default filter: {e}")
+
+
+def _load_model_instance(auto_model, target_device):
+    model = auto_model.from_pretrained(TTS_MODEL_ID, trust_remote_code=True)
+    model = model.to(target_device)
+    model.eval()
+    _enable_fast_attention(model)
+    _enable_fast_sampling(model)
+    return model
+
+
+def _ensure_model_pool(size):
+    """Load independent model replicas for safe concurrent inference."""
+    size = max(1, min(int(size or 1), AUDIO8_MAX_GPU_WORKERS))
+    with _model_lock:
+        _get_model(_model_device)
+        if len(_model_pool) >= size:
+            return
+        from transformers import AutoModel
+        while len(_model_pool) < size:
+            model = _load_model_instance(AutoModel, _model_device)
+            with _model_pool_cv:
+                _model_pool.append(model)
+                _model_pool_busy.append(False)
+                _model_pool_cv.notify()
+
+
+@contextmanager
+def _acquire_model(primary):
+    """Borrow one model replica; each replica is used by one job at a time."""
+    if primary is not _model:
+        # Standalone substitutes can supply their own model without a pool.
+        yield primary
+        return
+    with _model_pool_cv:
+        while True:
+            for index, busy in enumerate(_model_pool_busy):
+                if not busy:
+                    _model_pool_busy[index] = True
+                    model = _model_pool[index]
+                    break
+            else:
+                _model_pool_cv.wait()
+                continue
+            break
+    try:
+        yield model
+    finally:
+        with _model_pool_cv:
+            _model_pool_busy[index] = False
+            _model_pool_cv.notify()
+
+
+def _move_inputs_to_device(inputs, device):
+    """Move a Transformers BatchEncoding (or a test double) to the model."""
+    if hasattr(inputs, "to"):
+        return inputs.to(device)
+    return {
+        key: value.to(device) if hasattr(value, "to") else value
+        for key, value in inputs.items()
+    }
+
+
 class Audio8Model(ModelBase):
-    """Audio8 as a `SynthesisModel`: the shared model singleton, 44.1kHz,
+    """Audio8 as a `SynthesisModel`: a pooled CUDA model, 44.1kHz,
     no word timings. `synthesize` goes through the engine's
     `generate_segment` (and its reference-codes cache), looked up by name so
     a test's patch on the engine takes effect."""
 
     engine_id = "audio8"
     sample_rate = SAMPLE_RATE
-    concurrency = "shared"
+    # Audio8Engine.acquire_model() provides per-replica exclusivity; do not
+    # mark this shared or EngineRunner will serialize all jobs before they
+    # reach the pool.
+    concurrency = "per_thread"
+    supports_batch_synthesis = True
     display_name = "Audio8 TTS"
 
     def __init__(self, engine: "Audio8Engine"):
         self._engine = engine
 
     def loading_message(self):
-        return "Loading Audio8 TTS model (first use downloads it)..."
+        return None
 
     def load(self, lang_code, device):
-        _get_model()
+        self._engine.local_device = device
         return True
 
     def ready_message(self, lang_code):
@@ -173,8 +339,34 @@ class Audio8Model(ModelBase):
     def synthesize(self, text, voice, speed, lang_code, params):
         """`voice` is an already resolved reference wav path; its transcript
         is read from the sidecar `.txt` here."""
+        if params.get("render_location") == "zerogpu":
+            return next(self.iter_space_synthesis([text], params))
         transcript = self._engine.resolve_voice_transcript(voice)
         return Synthesis(self._engine.generate_segment(text, voice, transcript, speed, lang_code), [])
+
+    def iter_space_synthesis(self, texts, config):
+        voice = config.get("voice")
+        transcript = self._engine.resolve_voice_transcript(voice)
+        options = {key: config.get(key, default) for key, default in (
+            ("max_new_tokens", 1024), ("temperature", 0.8), ("top_p", 0.95), ("top_k", 50),
+        )}
+        with self._engine.space_run(config) as run:
+            for start in range(0, len(texts), run.batch_size):
+                for audio in run.render(texts[start:start + run.batch_size], voice, transcript, options):
+                    yield Synthesis(audio, [])
+
+    def synthesize_batch(self, texts, voice, speed, lang_code, params):
+        transcript = self._engine.resolve_voice_transcript(voice)
+        batch_size = max(1, int(getattr(self._engine, "gpu_batch_size", 1)))
+        if batch_size == 1:
+            return [Synthesis(self._engine.generate_segment(text, voice, transcript, speed, lang_code), [])
+                    for text in texts]
+        audio_items = []
+        for start in range(0, len(texts), batch_size):
+            audio_items.extend(self._engine.generate_segments_batch(
+                texts[start:start + batch_size], voice, transcript, speed, lang_code,
+            ))
+        return [Synthesis(audio, []) for audio in audio_items]
 
     def engine_version(self):
         return self._engine.engine_version()
@@ -195,6 +387,7 @@ class Audio8Engine(EngineRunner):
     def __init__(self):
         super().__init__(Audio8Model(self))
         self.pipeline = False  # not ready until init_pipeline_async loads the model
+        self.local_device = None
 
         # Whether `generate_segment` should reuse a persisted, content-keyed
         # encoding of the reference wav instead of re-running the model's
@@ -216,12 +409,52 @@ class Audio8Engine(EngineRunner):
         self.temperature = 0.8
         self.top_p = 0.95
         self.top_k = 50
+        self.gpu_workers = 1
+        self.gpu_batch_size = 1
 
         # Project dir whose bundled references were last encoded into the
         # ref-codes cache (see `warm_reference_codes`).
         self._warmed_project_dir = None
 
         ensure_private_dir(AUDIO8_REFS_DIR, fallback=False)
+
+    @contextmanager
+    def space_run(self, config):
+        existing = config.get("_audio8_space_run")
+        if existing is not None:
+            yield existing
+            return
+        with Audio8SpaceRun(self.cancel_event, config.get("space_batch_size", 4), self.on_status) as run:
+            yield run
+
+    async def generate_preview(self, text, voice, speed, output_path, extra_config=None, **kwargs):
+        config = dict(extra_config or {})
+        if config.get("render_location") != "zerogpu":
+            return await super().generate_preview(text, voice, speed, output_path, config, **kwargs)
+        self.cancel_event.clear()
+        with self.space_run(config) as run:
+            config["_audio8_space_run"] = run
+            return await super().generate_preview(text, voice, speed, output_path, config, **kwargs)
+
+    async def generate_dirty_clips(self, clips_with_configs, progress_callback=None):
+        if not clips_with_configs or clips_with_configs[0][2].get("render_location") != "zerogpu":
+            return await super().generate_dirty_clips(clips_with_configs, progress_callback)
+        self.cancel_event.clear()
+        with self.space_run(clips_with_configs[0][2]) as run:
+            # Leave enough clip workers available to fill a single GPU batch.
+            items = [(cid, text, {**config, "_audio8_space_run": run,
+                                  "num_threads": max(run.batch_size, config.get("num_threads") or 1)})
+                     for cid, text, config in clips_with_configs]
+            return await super().generate_dirty_clips(items, progress_callback)
+
+    async def _process_text_async(self, text, config):
+        if config.get("render_location") != "zerogpu":
+            return await super()._process_text_async(text, config)
+        with self.space_run(config) as run:
+            return await super()._process_text_async(text, {**config, "_audio8_space_run": run})
+
+    def _local_model(self):
+        return _get_model(self.local_device) if self.local_device else _get_model()
 
     # -- segment_key hooks (see kokoro_gui/engine/caching.py) --------------
 
@@ -336,12 +569,13 @@ class Audio8Engine(EngineRunner):
             return None  # a reference-conditioned encode requires reference_text too
 
         try:
-            model, processor = _get_model()
-            with _model_lock:
+            primary, processor = self._local_model()
+            with _acquire_model(primary) as model:
                 probe = processor(
                     text="x", reference_audio=ref_wav_path, reference_text=ref_transcript,
                     return_tensors="pt",
                 )
+                probe = _move_inputs_to_device(probe, _model_device)
                 codes, code_lengths = model.encode_audio(
                     probe["reference_audio_values"], probe["reference_audio_lengths"],
                 )
@@ -353,10 +587,44 @@ class Audio8Engine(EngineRunner):
             return None
         return cache_path
 
+    def generate_segments_batch(self, texts, ref_wav_path: str, ref_transcript: str,
+                                speed: float, lang_code: str) -> list[np.ndarray]:
+        """Generate compatible pieces in one Audio8 batch on one replica."""
+        texts = list(texts)
+        if not texts:
+            return []
+        primary, processor = self._local_model()
+        cached_codes_path = (
+            self._reference_codes_path(ref_wav_path, ref_transcript)
+            if self.cache_reference_codes else None
+        )
+        outputs = []
+        with _acquire_model(primary) as model:
+            if cached_codes_path:
+                inputs = processor(
+                    text=texts, reference_codes=cached_codes_path,
+                    reference_text=ref_transcript or None, return_tensors="pt",
+                )
+            else:
+                inputs = processor(
+                    text=texts,
+                    reference_audio=ref_wav_path or None,
+                    reference_text=ref_transcript or None, return_tensors="pt",
+                )
+            inputs = _move_inputs_to_device(inputs, _model_device)
+            waveforms, lengths, _codes = model.generate_audio(
+                **inputs, max_new_tokens=self.max_new_tokens,
+                temperature=self.temperature, top_p=self.top_p, top_k=self.top_k,
+            )
+            for index in range(len(texts)):
+                audio = waveforms[index, : lengths[index]].detach().cpu().numpy()
+                outputs.append(np.asarray(audio, dtype=np.float32).reshape(-1))
+        return outputs
+
     def generate_segment(self, text: str, ref_wav_path: str, ref_transcript: str,
                           speed: float, lang_code: str) -> np.ndarray:
-        """Runs one segment through the shared model, serialized via
-        `_model_lock` (see module docstring). Returns mono float32 audio at
+        """Runs one segment through an exclusively borrowed model replica.
+        Returns mono float32 audio at
         `SAMPLE_RATE`.
 
         Checked against the installed model's actual `processing_arktts.py`/
@@ -387,12 +655,12 @@ class Audio8Engine(EngineRunner):
         `reference_audio=`/`reference_text=` on a hit - same output, skips
         re-encoding the reference wav through the model's audio codec.
         """
-        model, processor = _get_model()
+        primary, processor = self._local_model()
         cached_codes_path = (
             self._reference_codes_path(ref_wav_path, ref_transcript)
             if self.cache_reference_codes else None
         )
-        with _model_lock:
+        with _acquire_model(primary) as model:
             if cached_codes_path:
                 # `reference_text` isn't only an input to the audio encode -
                 # `ArkttsProcessor._prompt_segments` bakes it into the *text*
@@ -410,6 +678,7 @@ class Audio8Engine(EngineRunner):
                     reference_text=ref_transcript or None,
                     return_tensors="pt",
                 )
+            inputs = _move_inputs_to_device(inputs, _model_device)
             waveforms, lengths, _codes = model.generate_audio(
                 **inputs, max_new_tokens=self.max_new_tokens, temperature=self.temperature,
                 top_p=self.top_p, top_k=self.top_k,
@@ -429,11 +698,24 @@ class Audio8Engine(EngineRunner):
         project's own refs (grill TB7, revised: derived data lives in this
         machine's cache, so a flag written on another machine is ignored)."""
         _index, _text, config = chunk_data
+        if config.get("render_location") == "zerogpu":
+            with self.space_run(config) as run:
+                return super().process_chunk_task(
+                    (_index, _text, {**config, "_audio8_space_run": run}), progress_callback,
+                )
         self.cache_reference_codes = config.get('cache_reference_codes', True)
         self.max_new_tokens = config.get('max_new_tokens', 1024)
         self.temperature = config.get('temperature', 0.8)
         self.top_p = config.get('top_p', 0.95)
         self.top_k = config.get('top_k', 50)
+        self.gpu_workers = max(1, min(config.get('gpu_workers', 1), AUDIO8_MAX_GPU_WORKERS))
+        self.gpu_batch_size = max(1, min(config.get('gpu_batch_size', 1), 8))
+        if self.gpu_workers > 1:
+            try:
+                self._local_model()
+                _ensure_model_pool(self.gpu_workers)
+            except Exception as e:
+                print(f"Audio8 concurrent model pool unavailable: {e}")
         project_dir = config.get("project_dir")
         if project_dir and project_dir != self._warmed_project_dir:
             self._warmed_project_dir = project_dir
@@ -473,11 +755,21 @@ class Audio8BackendAdapter(BackendHooksMixin):
                         default="English", choices=list(AUDIO8_LANGUAGE_CHOICES), group="Generation"),
             ConfigField("voice", "Voice Reference", ConfigFieldType.CHOICE,
                         default=None, group="Generation"),
-            # Parallelism is capped low: every segment serializes through
-            # the shared model lock (see the module docstring).
-            *common_fields(max_threads=4, pitch=False),
+            # The worker pool handles queueing, reference-code preparation,
+            # I/O and post-processing. Allow tuning up to the machine's
+            # logical CPU count.
+            *common_fields(max_threads=AUDIO8_MAX_THREADS, pitch=False),
+            ConfigField("render_location", "Render Location", ConfigFieldType.CHOICE,
+                        default="local", choices=[("Local", "local"), ("Hugging Face ZeroGPU", "zerogpu")],
+                        group="Advanced"),
+            ConfigField("space_batch_size", "ZeroGPU Batch Size", ConfigFieldType.INT,
+                        default=4, min=1, max=16, step=1, group="Advanced"),
             ConfigField("cache_reference_codes", "Cache Reference Encoding", ConfigFieldType.BOOL,
                         default=True, group="Advanced"),
+            ConfigField("gpu_workers", "Concurrent GPU Jobs", ConfigFieldType.INT,
+                        default=1, min=1, max=AUDIO8_MAX_GPU_WORKERS, step=1, group="Advanced"),
+            ConfigField("gpu_batch_size", "GPU Batch Size", ConfigFieldType.INT,
+                        default=1, min=1, max=8, step=1, group="Advanced"),
             # `ArkttsModel.generate`/`generate_audio` sampling knobs (see
             # `Audio8Engine.__init__`/`process_chunk_task`/`generate_segment`)
             # - model-specific, unlike everything above, so broken out into

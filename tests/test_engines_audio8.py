@@ -75,6 +75,7 @@ def test_config_schema_shape(audio8_engine):
     assert keys == {
         "lang_code", "voice", "speed", "segment_target_words", "segment_at_paragraphs", "segment_at_sentences", "segment_at_pauses", "format", "num_threads",
         "caching", "cache_reference_codes",
+        "gpu_workers", "gpu_batch_size", "render_location", "space_batch_size",
         "max_new_tokens", "temperature", "top_p", "top_k",
     }
 
@@ -84,8 +85,13 @@ def test_config_schema_shape(audio8_engine):
     assert ("English", "English") in by_key["lang_code"].choices
     # Voice IS GUI-resolved (from saved references), same convention as Kokoro.
     assert by_key["voice"].choices is None
-    # Parallelism is capped low - see module docstring on the shared model lock.
-    assert by_key["num_threads"].max == 4
+    # The model is shared, but worker/preprocessing parallelism can be tuned
+    # up to the machine's logical CPU count.
+    assert by_key["num_threads"].max == audio8_tts.AUDIO8_MAX_THREADS
+    assert by_key["gpu_workers"].max == audio8_tts.AUDIO8_MAX_GPU_WORKERS
+    assert by_key["gpu_batch_size"].max == 8
+    assert by_key["render_location"].default == "local"
+    assert by_key["space_batch_size"].default == 4
     # Model-specific sampling knobs get their own group, not Generation/Advanced.
     assert by_key["max_new_tokens"].group == "Model"
     assert by_key["temperature"].group == "Model"

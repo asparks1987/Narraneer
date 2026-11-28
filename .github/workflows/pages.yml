@@ -1,0 +1,43 @@
+name: Documentation site
+
+on:
+  workflow_dispatch:
+  workflow_run:
+    workflows: ['Windows installer']
+    types: [completed]
+  push:
+    branches: [main]
+    paths: ['docs/**', '.github/workflows/pages.yml']
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: github-pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    if: ${{ github.repository == 'asparks1987/KokoroHF' && (github.event_name != 'workflow_run' || (github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success')) }}
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Verify the Windows download is public
+        run: |
+          download=$(grep -oE 'https://github\.com/asparks1987/KokoroHF/releases/download/[^"]+\.msi' docs/install.html | head -1)
+          test -n "$download"
+          curl --fail --silent --show-error --location --head "$download" > /dev/null
+          curl --fail --silent --show-error --location --head "$download.sha256" > /dev/null
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: docs
+      - uses: actions/deploy-pages@v4
+        id: deploy

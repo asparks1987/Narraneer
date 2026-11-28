@@ -4,13 +4,43 @@ workstream 3a). PySide6 is a regular dependency in `requirements.txt`.
 """
 import sys
 
-from PySide6.QtWidgets import QApplication
 
-from kokoro_gui.qt.app import QtTTSApp
+def main():
+    args = sys.argv[1:]
+    if "--self-test" in args:
+        from kokoro_gui.installer_support import smoke_test
 
-if __name__ == "__main__":
-    app = QApplication(sys.argv)
+        return smoke_test()
+
+    installed = "--installed" in args
+    if installed:
+        from kokoro_gui.installer_support import prepare_installed_profile
+
+        prepare_installed_profile()
+
+    from PySide6.QtWidgets import QApplication
+    from kokoro_gui.qt import settings
+    from kokoro_gui.qt.app import QtTTSApp
+
+    app = QApplication([sys.argv[0], *(arg for arg in args if arg != "--installed")])
+    if installed:
+        config = settings.load_settings("config_qt.json")
+        if not config.get("hf_setup_prompted"):
+            from kokoro_gui.qt.hf_setup_dialog import HuggingFaceSetupDialog
+
+            dialog = HuggingFaceSetupDialog()
+            dialog.exec()
+            config["hf_setup_prompted"] = True
+            if dialog.connected:
+                config["default_engine"] = "audio8"
+                route = config.setdefault("engines", {}).setdefault("audio8", {})
+                route.update(render_location="zerogpu", space_batch_size=16)
+            settings.save_settings("config_qt.json", config)
     window = QtTTSApp()
     window.show()
     window.show_welcome_if_enabled()
-    sys.exit(app.exec())
+    return app.exec()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

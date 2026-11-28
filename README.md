@@ -1,13 +1,18 @@
 # KokoroGUI
 
-[![Tests](https://github.com/CoffeeMethod/KokoroGUI/actions/workflows/tests.yml/badge.svg)](https://github.com/CoffeeMethod/KokoroGUI/actions/workflows/tests.yml)
+[![Tests](https://github.com/asparks1987/KokoroHF/actions/workflows/tests.yml/badge.svg)](https://github.com/asparks1987/KokoroHF/actions/workflows/tests.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/downloads/)
 
 A text-based audio workflow. Edit the words and the audio follows: write or import a transcript,
 give each line a character, and the clips land on a timeline you can mix and export. Change a word
 and only that clip generates again. It runs locally on [Kokoro](https://github.com/hexgrad/kokoro),
-with Audio8 voice cloning built in as a second engine.
+with Audio8 voice cloning built in as a second engine. KokoroHF is a distribution of
+[CoffeeMethod’s KokoroGUI](https://github.com/CoffeeMethod/KokoroGUI) with a Windows installer
+and optional private Hugging Face rendering.
+
+[Windows beta and checksum](https://github.com/asparks1987/KokoroHF/releases/tag/v4.0.1)
+· [Installation and audiobook guide](https://asparks1987.github.io/KokoroHF/install.html)
 
 <img width="1600" height="1000" alt="KokoroGUI 4.0: transcript and settings tabs over a seconds-axis timeline and transport, dark theme" src="docs/assets/shell_dark.png" />
 
@@ -24,6 +29,8 @@ https://github.com/user-attachments/assets/c75e7141-5d73-40f4-b182-d4f5bc49ad1e
     fades, markers, loops and timecode.
 -   **Two engines.** Kokoro's named and mixable voices in 8 languages, and Audio8, which clones a
     voice from a short recording. Each character picks its own.
+-   **Audio8 GPU rendering.** Use local CUDA or send Audio8 synthesis to your private Hugging Face
+    ZeroGPU Space. Choose the render location under Settings > Performance.
 -   **Non-destructive FX.** A Pedalboard chain (compressor, EQ, reverb, convolution reverb, delay
     and more) applied on playback and export, per project, character or clip.
 -   **Dubbing.** Subtitle import, fit-to-slot timing, the original dialogue and a reference video
@@ -64,20 +71,31 @@ In 4.0.0-beta.2:
 The [changes page](docs/changes.html) has the full detail for every version, including what the
 update does to existing projects.
 
-## Install
+## Windows installer
+
+Download the Windows 11 x64 MSI from the release page and compare its SHA-256
+with the attached checksum. The beta is unsigned. The MSI provides the
+desktop runtime, and **Finish** opens setup for an optional private Hugging
+Face Gradio ZeroGPU Space. You can choose **Skip for now** or return via
+**Options → Hugging Face Space**.
+
+Windows app data is stored under `%LOCALAPPDATA%\KokoroGUI`. The installer places
+program files separately under `%LOCALAPPDATA%\Programs\KokoroGUI`.
+
+## Install from source
 
 You need Python 3.11+ and [eSpeak NG](https://github.com/espeak-ng/espeak-ng).
 
 ```bash
-git clone --branch 4.0.0-beta.2 --depth 1 https://github.com/CoffeeMethod/KokoroGUI.git
-cd KokoroGUI
+git clone --depth 1 https://github.com/asparks1987/KokoroHF.git
+cd KokoroHF
 python -m venv .venv
 .venv\Scripts\activate          # Windows
 source .venv/bin/activate       # macOS / Linux
 pip install -r requirements.txt
 ```
 
-`4.0.0-beta.2` is the latest beta tag. `--branch` takes a tag name, and dropping it gets the default branch. If `torch` gives you trouble, follow
+Install matching PyTorch and TorchAudio wheels from
 [pytorch.org](https://pytorch.org/get-started/locally/) for your OS and GPU.
 
 Kokoro is optional. Without the `kokoro` package (and eSpeak NG) the app
@@ -90,6 +108,26 @@ Vosk engine.
 
 Looking for 3.2.0, the old one-text-box app? It's frozen. Clone the `3.2.0` tag with `--branch 3.2.0` and follow
 the README in that checkout. Only `presets/` and `custom_voices/` carry over between the two.
+
+## Build the MSI
+
+Use Windows x64, PowerShell 7.2+, the .NET SDK and the Visual Studio C++ Build
+Tools with the x64 redistributable files. From the repository root run:
+
+```powershell
+.\build-msi.ps1 -Version 4.0.1
+```
+
+The installer and checksum appear in `dist\installer`. The script downloads
+the pinned, hash-verified Python runtime and Windows wheels and runs an
+offline runtime smoke test before packaging. To test a silent installation
+and uninstall, run `scripts\test-msi.ps1` on a clean Windows account. Pass
+`-SigningThumbprint` when you have an Authenticode certificate and SignTool.
+
+To publish a beta from the fork, enable Actions and set the Pages source to
+GitHub Actions. Push the reviewed source to `main` and tag it `v4.0.1`. The
+release workflow publishes only after the MSI smoke test passes. Pages
+checks the MSI and checksum links before deploying.
 
 ## Usage
 

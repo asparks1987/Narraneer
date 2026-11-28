@@ -88,7 +88,9 @@ class ConversionMixin:
                         actual_voice = "_preview_temp"
                         extra_params["voice_tensor"] = voice_tensor
                     else:
-                        actual_voice = self.resolve_voice_path(target_voice)
+                        project_dir = target_extra.get("project_dir")
+                        actual_voice = (self.resolve_voice_path(target_voice, project_dir) if project_dir
+                                        else self.resolve_voice_path(target_voice))
 
                     # Pitch Compensation
                     eff_speed = target_speed
@@ -100,7 +102,7 @@ class ConversionMixin:
                     # Generate, a line at a time
                     lines = [line for line in re.split(r"\n+", segment_text) if line.strip()] or [segment_text]
                     for line in lines:
-                        synthesis = self._synthesize(line, {"voice": actual_voice, "speed": eff_speed,
+                        synthesis = self._synthesize(line, {**target_extra, "voice": actual_voice, "speed": eff_speed,
                                                             "lang_code": lang_code, **extra_params},
                                                      cancellable=False)
                         audio = to_numpy(synthesis.audio)
@@ -125,6 +127,8 @@ class ConversionMixin:
                     sf.write(output_path, full_audio, sr)
                     return True
             except Exception as e:
+                if (extra_config or {}).get("_audio8_space_run"):
+                    raise
                 print(f"Preview error: {e}")
                 return False
 
@@ -166,10 +170,14 @@ class ConversionMixin:
         index, text, config = chunk_data
         config = dict(config)
         text = self.apply_lexicon(strip_markup(text), config.get("lexicon") or {})
-        config["voice"] = self.resolve_voice_path(config["voice"])
+        if config.get("project_dir"):
+            config["voice"] = self.resolve_voice_path(config["voice"], config["project_dir"])
+        else:
+            config["voice"] = self.resolve_voice_path(config["voice"])
         config["raw_output"] = True
         os.makedirs(config["out_dir"], exist_ok=True)
-        self.cancel_event.clear()
+        if not config.get("_audio8_space_run"):
+            self.cancel_event.clear()
         return await asyncio.to_thread(self.process_chunk_task, (index, text, config), progress_callback)
 
     async def generate_dirty_clips(self, clips_with_configs, progress_callback=None):
@@ -252,7 +260,7 @@ class ConversionMixin:
                         progress_callback(clip_id, False)
                     return {
                         "clip_id": clip_id, "success": False, "results": [],
-                        "error": str(e), "cancelled": False,
+                        "error": str(e), "cancelled": self.cancel_event.is_set(),
                     }
 
         tasks = [
@@ -295,7 +303,10 @@ class ConversionMixin:
 
     def start_conversion(self, text, config):
         # Resolve voice path once before distribution
-        config['voice'] = self.resolve_voice_path(config['voice'])
+        if config.get("project_dir"):
+            config['voice'] = self.resolve_voice_path(config['voice'], config['project_dir'])
+        else:
+            config['voice'] = self.resolve_voice_path(config['voice'])
 
         self.cancel_event.clear()
         self.worker.run_coro(self._process_text_async(text, config))
@@ -335,7 +346,10 @@ class ConversionMixin:
                         if 'trim' in preset:
                             seg_config['trim_silence'] = preset['trim']
                         # Resolve voice path for the new voice
-                        seg_config['voice'] = self.resolve_voice_path(seg_config['voice'])
+                        if config.get("project_dir"):
+                            seg_config['voice'] = self.resolve_voice_path(seg_config['voice'], config['project_dir'])
+                        else:
+                            seg_config['voice'] = self.resolve_voice_path(seg_config['voice'])
                     else:
                         if self.on_status: self.on_status(f"Warning: Preset '{speaker_name}' not found.", False)
 
@@ -425,6 +439,7 @@ class ConversionMixin:
 
             # All generated files list
             all_generated_files = [None] * total_chunks
+            first_error = None
 
             loop = asyncio.get_running_loop()
 
@@ -438,14 +453,22 @@ class ConversionMixin:
 
                 for i, result in enumerate(results):
                     if isinstance(result, Exception):
+                        if first_error is None:
+                            first_error = result
                         print(f"Chunk {i} failed: {result}")
-                        if self.on_status: self.on_status(f"Error in chunk {i}", True)
+                        if self.on_status and not config.get("_audio8_space_run"):
+                            self.on_status(f"Error in chunk {i}", True)
                     else:
                         all_generated_files[i] = result
 
             if self.cancel_event.is_set():
                 if self.on_status: self.on_status("Conversion Cancelled.", False)
                 if self.on_finish: self.on_finish()
+                return
+
+            if first_error is not None and config.get("_audio8_space_run"):
+                if self.on_status:
+                    self.on_status(f"Audio8 render interrupted: {first_error}", True)
                 return
 
             final_segment_list = []

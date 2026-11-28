@@ -1,0 +1,77 @@
+name: Windows installer
+
+on:
+  pull_request:
+    paths:
+      - 'build-msi.ps1'
+      - 'packaging/windows/**'
+      - 'scripts/test-msi.ps1'
+      - '.github/workflows/windows-installer.yml'
+  push:
+    tags: ['v[0-9]*.*.*']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: MSI version for a build that is only saved as a workflow artifact
+        default: '4.0.1'
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Build bundled MSI
+        shell: pwsh
+        env:
+          REQUESTED_VERSION: ${{ inputs.version }}
+        run: |
+          $version = if ($env:GITHUB_REF_TYPE -eq 'tag') {
+            $env:GITHUB_REF_NAME.TrimStart('v')
+          } elseif ($env:REQUESTED_VERSION) {
+            $env:REQUESTED_VERSION
+          } else {
+            '4.0.1'
+          }
+          ./build-msi.ps1 -Version $version
+      - name: Install and test the packaged application
+        shell: pwsh
+        run: |
+          $msi = Get-ChildItem dist/installer -Filter '*.msi' -File
+          if (@($msi).Count -ne 1) { throw 'Expected one installer.' }
+          ./scripts/test-msi.ps1 -Msi $msi.FullName
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kokorogui-windows-installer
+          path: |
+            dist/installer/*.msi
+            dist/installer/*.sha256
+          if-no-files-found: error
+
+  prerelease:
+    if: ${{ github.ref_type == 'tag' && github.repository == 'asparks1987/KokoroHF' }}
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: kokorogui-windows-installer
+          path: installer
+      - name: Publish the tested beta assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          (cd installer && sha256sum --check -- *.sha256)
+          gh release create "$GITHUB_REF_NAME" installer/*.msi installer/*.sha256 \
+            --verify-tag --prerelease --title "KokoroGUI ${GITHUB_REF_NAME#v} Windows beta" \
+            --notes "Unsigned Windows 11 x64 installer. Verify the attached SHA-256 checksum before installing. The desktop is bundled and optional private ZeroGPU setup runs after installation."
