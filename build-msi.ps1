@@ -120,6 +120,8 @@ function Add-PayloadDirectory {
         $relative = [IO.Path]::GetRelativePath($stage, $child.FullName)
         # These contain build-location bytecode or pip-generated launchers.
         if ($child.Name -eq '__pycache__' -or $relative -eq 'runtime\Scripts') { continue }
+        # The prebuilt inference runtime does not compile PyTorch extensions.
+        if ($relative -eq 'runtime\Lib\site-packages\torch\include') { continue }
         $Writer.WriteStartElement('Directory')
         $Writer.WriteAttributeString('Id', (Get-PathId 'Directory' $relative))
         $Writer.WriteAttributeString('Name', $child.Name)
@@ -183,6 +185,9 @@ try {
         $writer.WriteStartElement('DirectoryRef')
         $writer.WriteAttributeString('Id', 'INSTALLFOLDER')
         Add-PayloadDirectory $writer ''
+        if ($script:payloadComponents.Count -gt 32767) {
+            throw 'The payload contains more than 32,767 files, the standard MSI File table limit.'
+        }
         $writer.WriteEndElement()
         $writer.WriteStartElement('ComponentGroup')
         $writer.WriteAttributeString('Id', 'Payload')
