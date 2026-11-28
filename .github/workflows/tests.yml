@@ -42,11 +42,13 @@ jobs:
             requirements.txt
             requirements-test.txt
 
-      - name: Install PortAudio (Linux)
+      - name: Set up headless audio (Linux)
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libportaudio2
+          sudo apt-get install -y libportaudio2 pulseaudio
+          pulseaudio --start --exit-idle-time=-1
+          pactl info
 
       - name: Install dependencies
         run: |

@@ -72,6 +72,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           (cd installer && sha256sum --check -- *.sha256)
+          name="KokoroGUI-${GITHUB_REF_NAME#v}-win-x64.msi"
+          assets=$(gh release view "$GITHUB_REF_NAME" --json isDraft,assets \
+            --jq 'select(.isDraft == false) | .assets[].name' 2>/dev/null || true)
+          if grep -Fxq "$name" <<< "$assets" && grep -Fxq "$name.sha256" <<< "$assets"; then
+            echo "The tested release assets are already published."
+            exit 0
+          fi
           gh release create "$GITHUB_REF_NAME" installer/*.msi installer/*.sha256 \
             --verify-tag --prerelease --title "KokoroGUI ${GITHUB_REF_NAME#v} Windows beta" \
             --notes "Unsigned Windows 11 x64 installer. Verify the attached SHA-256 checksum before installing. The desktop is bundled and optional private ZeroGPU setup runs after installation."

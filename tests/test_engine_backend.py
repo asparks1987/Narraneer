@@ -161,8 +161,7 @@ def test_dummy_engine_produces_real_nonsilent_audio(tmp_path):
 
 
 def test_the_other_engines_load_without_the_kokoro_package():
-    """ENGINE_AGNOSTIC C1: with `kokoro` unimportable, Dummy and Audio8
-    register and Kokoro is marked unavailable instead of failing the import."""
+    """Local Kokoro's dependency is optional for the other engines."""
     import subprocess
     import sys
     from pathlib import Path
@@ -178,7 +177,9 @@ def test_the_other_engines_load_without_the_kokoro_package():
     result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
                             cwd=str(Path(__file__).resolve().parent.parent))
     assert result.returncode == 0, result.stderr
-    assert strip_ansi(result.stdout).strip() == "['audio8', 'dummy'] ['audio8', 'dummy', 'kokoro'] True"
+    assert strip_ansi(result.stdout).strip() == (
+        "['audio8', 'dummy', 'kokoro_hf'] ['audio8', 'dummy', 'kokoro', 'kokoro_hf'] True"
+    )
 
 
 def test_the_engine_package_imports_without_kokoro():

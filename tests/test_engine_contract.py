@@ -1,19 +1,21 @@
 """The contract every engine keeps (ENGINE_AGNOSTIC plan, C6), run over the
 built-ins and a plugin loaded through the entry point, each on a fake model
 so nothing downloads: Kokoro on `fake_pipeline`, Audio8 with
-`generate_segment` patched, Dummy and the plugin as they are (the plugin's
-adapter says how: `make_contract_engine()`).
+`generate_segment` patched, remote Kokoro on a fake Space response, and Dummy
+and the plugin as they are (the plugin's adapter says how: `make_contract_engine()`).
 
 A new engine passes these with one module (a model and an adapter) and,
 when its model needs weights, a fake here or its own `make_contract_engine`.
 """
+from types import SimpleNamespace
+
 import numpy as np
 import pytest
 
 from kokoro_gui.engine.caching import segment_key
 from kokoro_gui.engines import registry
 
-ENGINES = ["audio8", "dummy", "kokoro", "toneclone"]
+ENGINES = ["audio8", "dummy", "kokoro", "kokoro_hf", "toneclone"]
 
 
 def _tone(n=2205):
@@ -29,6 +31,21 @@ def contract_backend(request, isolated_dirs, fake_pipeline, toneclone_plugin, mo
         from kokoro_engine import KokoroEngine
 
         engine = KokoroEngine()
+    elif engine_id == "kokoro_hf":
+        import soundfile as sf
+        from kokoro_gui.engine.runner import EngineRunner
+        from kokoro_gui.engines import kokoro_hf
+
+        model = kokoro_hf.RemoteModel()
+        output = tmp_path / "space-response.wav"
+        sf.write(output, _tone(), model.sample_rate)
+        job = SimpleNamespace(done=lambda: True, result=lambda: (str(output), []))
+        model.client = SimpleNamespace(submit=lambda *_args, **_kwargs: job)
+        model.downloads = SimpleNamespace(name=str(tmp_path))
+        model.connection = (None, None)
+        monkeypatch.setattr(kokoro_hf.hf_credentials, "get_token", lambda: None)
+        monkeypatch.setattr(kokoro_hf.hf_setup, "selected_repo", lambda: None)
+        engine = EngineRunner(model)
     elif engine_id == "audio8":
         from kokoro_gui.engines import audio8_tts
 
