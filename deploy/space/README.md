@@ -50,12 +50,13 @@ hf upload asparks3410/Narraneer . . --repo-type=space --exclude ".cache/**" ".en
 
 ## Desktop batch size
 
-The dedicated worker accepts 16 segments per request by default. To raise
-that limit, add the Space variable `NARRANEER_MAX_BATCH` in **Settings >
-Variables and secrets** (for example, `32`). The worker accepts values from
-1 to 128. After the Space restarts, set **Space Batch Size** in the desktop
-Audio8 settings. The desktop uses the lower of its setting and the limit
-advertised by the Space. ZeroGPU keeps its separate worker limit of 16.
+The dedicated worker accepts 128 segments per request by default. To tune
+that limit for the selected hardware, add the Space variable
+`NARRANEER_MAX_BATCH` in **Settings > Variables and secrets** (for example,
+`256`). The dedicated worker accepts values from 1 to 512. After the Space
+restarts, set **Space Batch Size** in the desktop Audio8 settings. The desktop
+uses the lower of its setting and the limit advertised by the Space. ZeroGPU
+keeps its separate worker limit of 16.
 
 GPU memory use depends on the batch size, segment lengths, voice reference,
 and Max New Tokens. If a request runs out of GPU memory, lower Space Batch

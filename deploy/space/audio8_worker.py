@@ -22,6 +22,8 @@ RATE = 44100
 MAX_REFERENCE_SECONDS = 30
 MAX_UPLOAD = 32 * 1024 * 1024
 PROTOCOL = 3
+DEFAULT_MAX_BATCH = 128
+MAX_BATCH_LIMIT = 512
 # Increment when publishing changes to the bundled runtime files.
 DEPLOYMENT_REVISION = 5
 RUNTIME_FILES = ("app.py", "audio8_worker.py", "requirements.txt")
@@ -52,11 +54,14 @@ def _sampling(settings):
 
 def add_audio8_endpoints():
     try:
-        max_batch = int(os.environ.get("NARRANEER_MAX_BATCH", os.environ.get("KOKOROHF_MAX_BATCH", "16")))
+        max_batch = int(os.environ.get(
+            "NARRANEER_MAX_BATCH",
+            os.environ.get("KOKOROHF_MAX_BATCH", str(DEFAULT_MAX_BATCH)),
+        ))
     except ValueError:
-        raise ValueError("NARRANEER_MAX_BATCH must be an integer from 1 to 128.") from None
-    if not 1 <= max_batch <= 128:
-        raise ValueError("NARRANEER_MAX_BATCH must be an integer from 1 to 128.")
+        raise ValueError(f"NARRANEER_MAX_BATCH must be an integer from 1 to {MAX_BATCH_LIMIT}.") from None
+    if not 1 <= max_batch <= MAX_BATCH_LIMIT:
+        raise ValueError(f"NARRANEER_MAX_BATCH must be an integer from 1 to {MAX_BATCH_LIMIT}.")
     device = "cuda" if torch.cuda.is_available() else "cpu"
     name = torch.cuda.get_device_name() if device == "cuda" else "CPU"
     print(f"Python {platform.python_version()}, PyTorch {torch.__version__}, CUDA available: "
