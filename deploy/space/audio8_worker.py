@@ -23,8 +23,8 @@ MAX_REFERENCE_SECONDS = 30
 MAX_UPLOAD = 32 * 1024 * 1024
 PROTOCOL = 3
 # Increment when publishing changes to the bundled runtime files.
-DEPLOYMENT_REVISION = 4
-RUNTIME_FILES = ("app.py", "audio8_worker.py", "requirements.txt", "packages.txt")
+DEPLOYMENT_REVISION = 5
+RUNTIME_FILES = ("app.py", "audio8_worker.py", "requirements.txt")
 
 
 def _deployment_fingerprint():
