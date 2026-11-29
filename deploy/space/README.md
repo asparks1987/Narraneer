@@ -1,13 +1,14 @@
 ---
-title: KokoroHF Render
+title: Narraneer Render
 sdk: gradio
 sdk_version: 5.49.1
 python_version: 3.12.12
 app_file: app.py
 ---
 
-Dedicated GPU worker for KokoroHF. The browser also accepts a reference WAV,
+Dedicated GPU worker for Narraneer. The browser also accepts a reference WAV,
 its transcript, and chapter text. Chapter output is a downloadable 44.1 kHz WAV.
+Use a voice reference of 30 seconds or less with the transcript of that recording.
 
 ## Deploy on Hugging Face
 
@@ -28,15 +29,29 @@ Space. Gradio expires cached uploads and downloads after 30 minutes.
 
 ## Update an existing Space
 
-KokoroHF checks the Space when connecting or starting a cloud render. If the
-bundled worker differs, the app uploads the changed runtime files and waits
-for Hugging Face to restart the Space before sending audio or text. Updates
-require a Hugging Face token with write access to the Space.
+This directory is an independently deployable Gradio subproject. Its
+`requirements.txt`, `packages.txt`, and `app.py` are the Space build inputs.
+Desktop setup uploads a worker only when provisioning a new empty Space.
+Connecting and rendering check the API without publishing changes.
+
+After signing in with a token that can read the existing Space, download its
+source into a separate directory so you can compare it with this template:
+
+```powershell
+hf download asparks3410/Narraneer --repo-type=space --local-dir spaces/narraneer
+```
+
+Develop and review changes in the Space subproject. Publish a reviewed Space
+build explicitly from that directory when you want Hugging Face to rebuild it:
+
+```powershell
+hf upload asparks3410/Narraneer . . --repo-type=space --exclude ".cache/**" ".env" ".env.*"
+```
 
 ## Desktop batch size
 
 The dedicated worker accepts 16 segments per request by default. To raise
-that limit, add the Space variable `KOKOROHF_MAX_BATCH` in **Settings >
+that limit, add the Space variable `NARRANEER_MAX_BATCH` in **Settings >
 Variables and secrets** (for example, `32`). The worker accepts values from
 1 to 128. After the Space restarts, set **Space Batch Size** in the desktop
 Audio8 settings. The desktop uses the lower of its setting and the limit

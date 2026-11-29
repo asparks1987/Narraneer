@@ -19,10 +19,11 @@ from transformers import AutoModel, AutoProcessor
 MODEL = "Audio8/Audio8-TTS-Preview-0.6b"
 REVISION = "20e519d6e2c485ea1544f95f1fcaa6de6712bfc2"
 RATE = 44100
+MAX_REFERENCE_SECONDS = 30
 MAX_UPLOAD = 32 * 1024 * 1024
 PROTOCOL = 3
 # Increment when publishing changes to the bundled runtime files.
-DEPLOYMENT_REVISION = 1
+DEPLOYMENT_REVISION = 4
 RUNTIME_FILES = ("app.py", "audio8_worker.py", "requirements.txt", "packages.txt")
 
 
@@ -51,11 +52,11 @@ def _sampling(settings):
 
 def add_audio8_endpoints():
     try:
-        max_batch = int(os.environ.get("KOKOROHF_MAX_BATCH", "16"))
+        max_batch = int(os.environ.get("NARRANEER_MAX_BATCH", os.environ.get("KOKOROHF_MAX_BATCH", "16")))
     except ValueError:
-        raise ValueError("KOKOROHF_MAX_BATCH must be an integer from 1 to 128.") from None
+        raise ValueError("NARRANEER_MAX_BATCH must be an integer from 1 to 128.") from None
     if not 1 <= max_batch <= 128:
-        raise ValueError("KOKOROHF_MAX_BATCH must be an integer from 1 to 128.")
+        raise ValueError("NARRANEER_MAX_BATCH must be an integer from 1 to 128.")
     device = "cuda" if torch.cuda.is_available() else "cpu"
     name = torch.cuda.get_device_name() if device == "cuda" else "CPU"
     print(f"Python {platform.python_version()}, PyTorch {torch.__version__}, CUDA available: "
@@ -76,7 +77,7 @@ def add_audio8_endpoints():
     print("Audio8 ready.", flush=True)
 
     with gr.Tab("Audio8 voice cloning"):
-        gr.Markdown("Voice-clone rendering for KokoroHF. Use the API from the desktop editor.")
+        gr.Markdown("Voice-clone rendering for Narraneer. Use the API from the desktop editor.")
         reference = gr.File(label="Reference WAV", file_types=[".wav"], visible=False)
         transcript = gr.Textbox(label="Reference transcript", visible=False)
         texts = gr.JSON(label="Ordered segment texts", visible=False)
@@ -92,6 +93,13 @@ def add_audio8_endpoints():
 
     @torch.inference_mode()
     def encode(audio_values, audio_lengths):
+        try:
+            return encode_reference(audio_values, audio_lengths)
+        finally:
+            if device == "cuda":
+                torch.cuda.empty_cache()
+
+    def encode_reference(audio_values, audio_lengths):
         start = perf_counter()
         codes, lengths = model.encode_audio(audio_values.to(device), audio_lengths.to(device))
         return codes[0, :, :int(lengths[0])].cpu().numpy(), perf_counter() - start
@@ -112,6 +120,11 @@ def add_audio8_endpoints():
                                reference_text=text, return_tensors="pt")
         except (ValueError, OSError, RuntimeError) as exc:
             raise gr.Error("Audio8 could not read that reference WAV.") from exc
+        if inputs.reference_audio_values.shape[-1] > RATE * MAX_REFERENCE_SECONDS:
+            raise gr.Error(
+                f"Audio8 voice references must be {MAX_REFERENCE_SECONDS} seconds or less. "
+                "Use a shorter recording with its matching transcript."
+            )
         frames = (inputs.reference_audio_values.shape[-1] + model.config.codec_frame_size - 1)
         frames //= model.config.codec_frame_size
         if frames + inputs.prefix_input_ids.shape[-1] + inputs.suffix_input_ids.shape[-1] >= model.config.max_seq_len:
@@ -124,6 +137,17 @@ def add_audio8_endpoints():
 
     @torch.inference_mode()
     def infer(inputs, options):
+        try:
+            return generate_audio(inputs, options)
+        finally:
+            # Release the batch's KV tensors while keeping the weights loaded.
+            for module in model.modules():
+                if getattr(module, "kv_cache", None) is not None:
+                    module.kv_cache = None
+            if device == "cuda":
+                torch.cuda.empty_cache()
+
+    def generate_audio(inputs, options):
         start = perf_counter()
         generated = model.generate(**inputs.to(device), **options, return_dict_in_generate=True)
         waveforms, lengths = model.decode_audio(generated.codes)
