@@ -1,10 +1,11 @@
 """The same private renderer setup is available after install and in Options."""
 import re
 import threading
+from html import escape
 
-from PySide6.QtCore import Signal
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
-    QDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton, QVBoxLayout,
+    QComboBox, QDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton, QVBoxLayout,
 )
 
 from kokoro_hf.engines import hf_credentials, hf_setup
@@ -13,7 +14,7 @@ from kokoro_hf.engines import hf_credentials, hf_setup
 class HuggingFaceSetupDialog(QDialog):
     status_changed = Signal(str)
     finished_setup = Signal(str, str, str)
-    setup_failed = Signal(str)
+    setup_failed = Signal(str, str)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -28,15 +29,15 @@ class HuggingFaceSetupDialog(QDialog):
         repo = state.get("pending") or state.get("repo") or hf_setup.SPACE_NAME
         layout = QVBoxLayout(self)
         intro = QLabel(
-            "Set up a private ZeroGPU renderer in your Hugging Face account. "
+            "Connect a private renderer in your Hugging Face account. "
             "Cloud rendering sends the text and voice reference to that Space. "
-            "Hugging Face controls account eligibility, GPU queues, and daily quotas."
+            "Use an existing renderer's name, or choose hardware for a new Space."
         )
         intro.setWordWrap(True)
         layout.addWidget(intro)
         links = QLabel(
-            '<a href="https://huggingface.co/settings/tokens">Create a token with Space write access</a>'
-            ' · <a href="https://huggingface.co/docs/hub/spaces-zerogpu">ZeroGPU eligibility</a>'
+            '<a href="https://huggingface.co/settings/tokens">Create a Hugging Face access token</a>'
+            f' · <a href="{hf_setup.ZEROGPU_ELIGIBILITY}">ZeroGPU eligibility</a>'
         )
         links.setOpenExternalLinks(True)
         layout.addWidget(links)
@@ -45,12 +46,21 @@ class HuggingFaceSetupDialog(QDialog):
         self.token.setEchoMode(QLineEdit.EchoMode.Password)
         self.token.setPlaceholderText("Saved token" if self._saved else "Paste your Hugging Face token")
         self.space = QLineEdit(repo.split("/", 1)[-1])
+        self.hardware = QComboBox()
+        self.hardware.addItem("ZeroGPU", hf_setup.ZERO_GPU)
+        self.hardware.addItem("Dedicated GPU (select in browser)", None)
         fields.addRow("Hugging Face token", self.token)
         fields.addRow("Space name", self.space)
+        fields.addRow("New Space hardware", self.hardware)
         layout.addLayout(fields)
         self.status = QLabel("Space connected." if state.get("repo") and self._saved else "")
         self.status.setWordWrap(True)
+        self.status.setTextFormat(Qt.TextFormat.PlainText)
         layout.addWidget(self.status)
+        self.setup_link = QLabel()
+        self.setup_link.setOpenExternalLinks(True)
+        self.setup_link.hide()
+        layout.addWidget(self.setup_link)
         buttons = QHBoxLayout()
         self.disconnect_button = QPushButton("Disconnect")
         self.disconnect_button.setVisible(bool(self._saved))
@@ -73,11 +83,13 @@ class HuggingFaceSetupDialog(QDialog):
     def _start(self):
         if self._running:
             return
+        self.setup_link.hide()
         token = self.token.text().strip() or self._saved
         if not token or not re.fullmatch(r"hf_[A-Za-z0-9]{10,500}", token):
             self.status.setText("Paste a valid Hugging Face access token to continue.")
             return
         name = self.space.text().strip()
+        new_hardware = self.hardware.currentData()
         self._cancel.clear()
         self._running = True
         self._set_fields_enabled(False)
@@ -85,20 +97,21 @@ class HuggingFaceSetupDialog(QDialog):
 
         def work():
             try:
-                owner, repo = hf_setup.provision(token, name, self._cancel, self.status_changed.emit)
+                owner, repo = hf_setup.provision(token, name, self._cancel, self.status_changed.emit,
+                                                 new_hardware=new_hardware)
                 if not self._cancel.is_set():
                     self.finished_setup.emit(owner, repo, token)
             except hf_setup.SetupError as error:
                 if not self._cancel.is_set():
-                    self.setup_failed.emit(str(error))
+                    self.setup_failed.emit(str(error), error.link)
             except Exception:
                 if not self._cancel.is_set():
-                    self.setup_failed.emit("Setup could not finish. Check your connection and try again.")
+                    self.setup_failed.emit("Setup could not finish. Check your connection and try again.", "")
 
         threading.Thread(target=work, name="hugging-face-setup", daemon=True).start()
 
     def _set_fields_enabled(self, enabled):
-        for widget in (self.token, self.space, self.connect_button, self.disconnect_button):
+        for widget in (self.token, self.space, self.hardware, self.connect_button, self.disconnect_button):
             widget.setEnabled(enabled)
 
     def _complete(self, owner, repo, token):
@@ -115,11 +128,19 @@ class HuggingFaceSetupDialog(QDialog):
         self._saved = None
         self.accept()
 
-    def _failed(self, message):
+    def _failed(self, message, link=""):
         self._running = False
         self._set_fields_enabled(True)
         self.skip.setText("Skip for now")
         self.status.setText(message)
+        if link:
+            label = {
+                hf_setup.TOKEN_SETTINGS: "Open token settings",
+                hf_setup.ZEROGPU_ELIGIBILITY: "Check ZeroGPU eligibility",
+                hf_setup.BILLING_SETTINGS: "Open billing settings",
+            }.get(link, "Open Space settings")
+            self.setup_link.setText(f'<a href="{escape(link)}">{label}</a>')
+        self.setup_link.setVisible(bool(link))
 
     def _disconnect(self):
         try:

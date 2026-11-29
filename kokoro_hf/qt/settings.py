@@ -25,7 +25,11 @@ def load_settings(config_file: str) -> dict:
     if os.path.exists(config_file):
         try:
             with open(config_file, "r", encoding="utf-8") as f:
-                return {**defaults, **json.load(f)}
+                settings = {**defaults, **json.load(f)}
+                route = settings.get("engines", {}).get("audio8", {})
+                if route.get("render_location") == "zerogpu":
+                    route["render_location"] = "space"
+                return settings
         except Exception:
             pass
     return defaults

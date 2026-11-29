@@ -1,18 +1,32 @@
 """Set up the writable profile before importing application modules."""
 import os
 import shutil
+import sys
 import tempfile
 from pathlib import Path
 
 
-def prepare_installed_profile():
-    source = Path(__file__).resolve().parents[1]
+CUDA_RUNTIME_DIR = "pytorch-2.8.0-cu128-py312"
+
+
+def installed_profile():
     base = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local")
     profile = base / "KokoroHF"
     legacy = base / "KokoroGUI"
     # An existing profile may have absolute paths to recordings and voices.
     if not profile.exists() and legacy.is_dir():
         profile = legacy
+    return profile
+
+
+def prepare_installed_profile():
+    source = Path(__file__).resolve().parents[1]
+    profile = installed_profile()
+    blocked = []
+    if sys.platform == "win32":
+        from kokoro_hf.windows_profile_access import repair_profile_access
+
+        blocked = repair_profile_access(profile.absolute())
     presets = profile / "presets"
     presets.mkdir(parents=True, exist_ok=True)
     default = presets / "Default.json"
@@ -20,7 +34,11 @@ def prepare_installed_profile():
         shutil.copyfile(source / "presets" / default.name, default)
     os.environ["KOKOROHF_INSTALLED"] = "1"
     os.environ.setdefault("HF_HOME", str(profile / "huggingface"))
+    cuda_runtime = profile / CUDA_RUNTIME_DIR
+    if sys.version_info[:2] == (3, 12) and (cuda_runtime / "torch" / "__init__.py").is_file():
+        sys.path.insert(0, str(cuda_runtime))
     os.chdir(profile)
+    return blocked
 
 
 def smoke_test():

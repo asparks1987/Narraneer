@@ -4,7 +4,6 @@ from importlib import import_module
 from io import BytesIO
 import json
 from pathlib import Path
-import sys
 import threading
 from types import SimpleNamespace
 from zipfile import ZipFile
@@ -20,9 +19,10 @@ from kokoro_hf.engines.audio8_hf import Audio8SpaceError, Audio8SpaceRun, MODEL_
 OPTIONS = dict(max_new_tokens=1024, temperature=0.8, top_p=0.95, top_k=50)
 
 
-def test_space_preflight_requires_private_zero_gpu():
+@pytest.mark.parametrize("hardware", ["t4-small", "t4-medium", "l4x1", "a100-large", "zero-a10g"])
+def test_space_preflight_requires_private_supported_hardware(hardware):
     metadata = {"private": True, "sdk": "gradio", "subdomain": "me-kokorohf-render",
-                "runtime": {"stage": "RUNNING", "hardware": {"current": "zero-a10g"}}}
+                "runtime": {"stage": "RUNNING", "hardware": {"current": hardware}}}
 
     def get(url):
         return {"name": "me"} if url.endswith("/whoami-v2") else metadata
@@ -31,6 +31,44 @@ def test_space_preflight_requires_private_zero_gpu():
     metadata["private"] = False
     with pytest.raises(Audio8SpaceError, match="private Gradio Space"):
         checked_space(get)
+
+
+@pytest.mark.parametrize(("limit", "expected_sizes"), [(16, [16, 16, 8]), (64, [32, 8])])
+def test_space_negotiates_batch_limit_before_sending_requests(tmp_path, monkeypatch, limit, expected_sizes):
+    import gradio_client
+    import httpx
+    from kokoro_hf.engines import audio8_hf
+
+    voice = tmp_path / "ref.wav"
+    sf.write(voice, np.ones(100, dtype=np.float32), 44100)
+    monkeypatch.setattr(audio8_hf, "checked_space",
+                        lambda *_: ("me/kokorohf-render", "https://me-kokorohf-render.hf.space"))
+    monkeypatch.setattr(audio8_hf.hf_setup, "sync_renderer", lambda *_: "new-build")
+    health = {"protocol": PROTOCOL, "model_revision": MODEL_REVISION, "sample_rate": 44100, "max_batch": limit}
+    builds = iter(["old-build", "new-build"])
+    monkeypatch.setattr(httpx, "post", lambda url, **_: httpx.Response(
+        200, request=httpx.Request("POST", url),
+        json={"data": [json.dumps({**health, "deployment": next(builds)})]}))
+    monkeypatch.setattr(httpx, "get", lambda url, **_: httpx.Response(
+        200, request=httpx.Request("GET", url), json={"stage": "BUILDING"}))
+    monkeypatch.setattr(gradio_client, "Client", lambda *_, **__: SimpleNamespace(close=lambda: None))
+    statuses, sent = [], []
+    texts = [f"Segment {index}" for index in range(40)]
+
+    def render_request(batch):
+        pieces = [item.text for item in batch]
+        sent.append(pieces)
+        return pieces
+
+    with Audio8SpaceRun(threading.Event(), batch_size=32, token="test", repo="me/kokorohf-render",
+                        on_status=lambda message, *_: statuses.append(message)) as run:
+        monkeypatch.setattr(run.cancel, "wait", lambda _: False)
+        monkeypatch.setattr(run, "_render_request", render_request)
+        assert list(run.render(texts, str(voice), "Reference transcript.", OPTIONS)) == texts
+        assert run.batch_size == min(32, limit)
+    assert [len(request) for request in sent] == expected_sizes
+    assert "restart" in statuses[0]
+    assert ("limits batches" in statuses[-1]) is (limit < 32)
 
 
 def test_space_coalesces_clips_and_checks_response(tmp_path, monkeypatch):
@@ -76,7 +114,7 @@ def test_space_coalesces_clips_and_checks_response(tmp_path, monkeypatch):
 
 def test_interrupted_space_clip_resumes_without_loading_local_model(tmp_path, monkeypatch):
     def fail_local(*_args, **_kwargs):
-        pytest.fail("ZeroGPU should never load the local model")
+        pytest.fail("dedicated GPU should never load the local model")
 
     monkeypatch.setattr(audio8_tts, "_get_model", fail_local)
     monkeypatch.setattr(audio8_tts, "AUDIO8_REFS_DIR", str(tmp_path / "refs"))
@@ -87,7 +125,7 @@ def test_interrupted_space_clip_resumes_without_loading_local_model(tmp_path, mo
     sf.write(voice, np.ones(100, dtype=np.float32), 44100)
     voice.with_suffix(".txt").write_text("Project reference.", encoding="utf-8")
     out = tmp_path / "out"
-    config = dict(voice=voice.stem, lang_code="English", engine_id="audio8", render_location="zerogpu",
+    config = dict(voice=voice.stem, lang_code="English", engine_id="audio8", render_location="space",
                   space_batch_size=1, project_dir=str(tmp_path), out_dir=str(out), format="wav",
                   segment_naming="cache_key", segment_target_words=5)
     text = "The first sentence contains words. The second sentence contains more words."
@@ -99,13 +137,13 @@ def test_interrupted_space_clip_resumes_without_loading_local_model(tmp_path, mo
         assert batch[0].transcript == "Project reference."
         attempted.extend(item.text for item in batch)
         if interrupt and len(attempted) == 2:
-            raise Audio8SpaceError("Synthetic quota failure")
+            raise Audio8SpaceError("Synthetic connection failure")
         return [np.ones(200, np.float32) for _ in batch]
 
     monkeypatch.setattr(Audio8SpaceRun, "_render_batch", render_batch)
     try:
         assert asyncio.run(engine.init_pipeline_async("English", "cuda"))
-        with pytest.raises(Audio8SpaceError, match="Synthetic quota failure"):
+        with pytest.raises(Audio8SpaceError, match="Synthetic connection failure"):
             asyncio.run(engine.generate_clip_audio((0, text, config)))
         assert len(list(out.glob("*.wav"))) == 1
         assert not list(out.glob("*.reserved"))
@@ -150,8 +188,8 @@ def test_worker_gradio_contract(tmp_path, monkeypatch):
     import torch
     from gradio.state_holder import SessionState
 
-    monkeypatch.setitem(sys.modules, "spaces", SimpleNamespace(GPU=lambda **_: lambda fn: fn))
-    worker = import_module("deploy.zerogpu.audio8_worker")
+    monkeypatch.setenv("KOKOROHF_MAX_BATCH", "32")
+    worker = import_module("deploy.space.audio8_worker")
     monkeypatch.setenv("GRADIO_TEMP_DIR", str(tmp_path))
     monkeypatch.setattr(torch.cuda, "get_device_name", lambda: "test GPU")
 
@@ -166,6 +204,8 @@ def test_worker_gradio_contract(tmp_path, monkeypatch):
 
         def to(self, device):
             return self
+
+    calls = {"load": 0, "generate": 0}
 
     class Model:
         config = SimpleNamespace(codec_frame_size=2048, max_seq_len=2048)
@@ -183,18 +223,24 @@ def test_worker_gradio_contract(tmp_path, monkeypatch):
             return torch.zeros((1, 10, 1), dtype=torch.long), torch.tensor([1])
 
         def generate(self, **kwargs):
-            return SimpleNamespace(codes=None, finished=torch.tensor([True, False]))
+            calls["generate"] += 1
+            count = kwargs["prefix_input_ids"].shape[0]
+            return SimpleNamespace(codes=count, finished=torch.tensor([True] + [False] * (count - 1)))
 
         def decode_audio(self, codes):
-            return torch.ones((2, 24), dtype=torch.float32), torch.tensor([24, 24])
+            return torch.ones((codes, 24), dtype=torch.float32), torch.full((codes,), 24)
 
     def processor(text, **kwargs):
-        mask = torch.ones((1, 2), dtype=torch.long)
+        mask = torch.ones((len(text) if isinstance(text, list) else 1, 2), dtype=torch.long)
         return Inputs(prefix_input_ids=mask, suffix_input_ids=mask,
                       prefix_attention_mask=mask, suffix_attention_mask=mask,
                       reference_audio_values=Audio(), reference_audio_lengths=Audio())
 
-    monkeypatch.setattr(worker, "AutoModel", SimpleNamespace(from_pretrained=lambda *a, **k: Model()))
+    def load_model(*args, **kwargs):
+        calls["load"] += 1
+        return Model()
+
+    monkeypatch.setattr(worker, "AutoModel", SimpleNamespace(from_pretrained=load_model))
     monkeypatch.setattr(worker, "AutoProcessor", SimpleNamespace(from_pretrained=lambda *a, **k: processor))
     voice = tmp_path / "synthetic.wav"
     sf.write(voice, np.ones(100, dtype=np.float32), 24000)
@@ -208,6 +254,7 @@ def test_worker_gradio_contract(tmp_path, monkeypatch):
         health = await demo.process_api(functions["audio8_status"], [], state=state)
         status = json.loads(health["data"][0])
         assert status["model_revision"] == MODEL_REVISION and status["protocol"] == PROTOCOL
+        assert status["max_batch"] == 32
         ref_input = {"path": str(voice), "meta": {"_type": "gradio.FileData"}}
         prepared = await demo.process_api(functions["audio8_reference"], [ref_input, "Synthetic voice.", None],
                                           state=state)
@@ -220,7 +267,40 @@ def test_worker_gradio_contract(tmp_path, monkeypatch):
         with ZipFile(file["path"]) as bundle:
             assert bundle.namelist() == ["0.wav"]
             assert sf.info(BytesIO(bundle.read("0.wav"))).samplerate == 44100
+        larger_batch = [["Piece."] * 32, OPTIONS, ref_id, None]
+        larger_result = await demo.process_api(functions["audio8_render"], larger_batch, state=state)
+        assert len(larger_result["data"][1].model_dump()["items"]) == 32
+        with pytest.raises(gr.Error, match="between 1 and 32"):
+            await demo.process_api(functions["audio8_render"],
+                                   [["Piece."] * 33, OPTIONS, ref_id, None], state=state)
         with pytest.raises(gr.Error, match="AUDIO8_REFERENCE_EXPIRED"):
             await demo.process_api(functions["audio8_render"], args, state=SessionState(demo))
 
     asyncio.run(check())
+
+    from urllib.parse import quote
+
+    from fastapi.testclient import TestClient
+    from gradio.routes import App
+
+    progress = []
+    chapter = functions["audio8_chapter"].fn
+    args = (str(voice), "Synthetic voice.", "First paragraph.\nSecond paragraph.", 512, .8, .95, 50)
+    path = chapter(*args, progress=lambda value, **_: progress.append(value))
+    functions["audio8_chapter"].outputs[0].temp_files.add(path)
+    with TestClient(App.create_app(demo)) as client:
+        response = client.get(f"/gradio_api/file={quote(path, safe='')}")
+    assert response.status_code == 200
+    assert sf.info(BytesIO(response.content)).frames == 48
+    assert progress == [(0, 2), (1, 2), 1]
+    assert calls["load"] == 1
+
+    def fail(*args, **kwargs):
+        calls["generate"] += 1
+        raise RuntimeError("Synthetic inference failure")
+
+    monkeypatch.setattr(Model, "generate", fail)
+    before = calls["generate"]
+    with pytest.raises(gr.Error, match="Chunk 1 of 2 failed"):
+        chapter(*args, progress=lambda *_args, **_kwargs: None)
+    assert calls["generate"] == before + 2

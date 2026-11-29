@@ -142,10 +142,12 @@ def build_app(workdir: str, theme_name: str, workspace: str, subproject: bool = 
 
 
 def main() -> None:
+    from kokoro_hf.qt.workspace import WORKSPACE_NAMES
+
     parser = argparse.ArgumentParser()
     parser.add_argument("out")
-    parser.add_argument("--theme", default="light", choices=("light", "dark"))
-    parser.add_argument("--workspace", default="Advanced", choices=("Advanced", "Simple"))
+    parser.add_argument("--theme", default="light", choices=("light", "dark", "studio"))
+    parser.add_argument("--workspace", default="Advanced", choices=WORKSPACE_NAMES)
     parser.add_argument("--size", default="1600x1000")
     parser.add_argument("--subproject", action="store_true", help="show a subproject line, block and breadcrumb")
     parser.add_argument("--details", action="store_true", help="turn on Options > Transcript details")

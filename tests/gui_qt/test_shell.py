@@ -4,7 +4,7 @@ from PySide6.QtCore import Qt
 
 from kokoro_hf.engines import audio8_tts
 from kokoro_hf.qt import theme
-from kokoro_hf.qt.workspace import ADVANCED, SIMPLE
+from kokoro_hf.qt.workspace import ADVANCED, ARRANGEMENT, SIMPLE
 
 
 def _menu_titles(app):
@@ -40,7 +40,7 @@ def test_options_menu_holds_settings_device_theme_and_toggles(qt_app):
     assert "Paste splits character/FX" in texts
     assert any(t.startswith("JIT streaming") for t in texts)
     assert set(qt_app.device_actions) == {"auto", "cpu", "cuda"}
-    assert set(qt_app.theme_actions) == {"light", "dark"}
+    assert set(qt_app.theme_actions) == {"light", "dark", "studio"}
 
 
 def test_no_toolbar_and_hidden_central_widget(qt_app):
@@ -180,6 +180,22 @@ def test_split_by_paragraph_action_writes_the_setting(qt_app):
 def test_default_workspace_is_advanced_with_timeline_visible(qt_app):
     assert qt_app.workspaces.active == ADVANCED
     assert qt_app.workspace_actions[ADVANCED].isChecked()
+    assert not qt_app.timeline_dock.isHidden()
+
+
+def test_arrangement_workspace_restores_the_compact_transport(qt_app):
+    qt_app.activate_workspace(ARRANGEMENT)
+    assert qt_app.workspace_actions[ARRANGEMENT].isChecked()
+    assert qt_app.dockWidgetArea(qt_app.timeline_dock) == Qt.DockWidgetArea.TopDockWidgetArea
+    assert qt_app.dockWidgetArea(qt_app.transcript_dock) == Qt.DockWidgetArea.LeftDockWidgetArea
+    transport = qt_app.transport_dock
+    assert transport._playback_row.indexOf(transport.generate_btn) >= 0
+
+    qt_app.activate_workspace(ADVANCED)
+    assert transport._generation_row.indexOf(transport.generate_btn) >= 0
+
+    qt_app.activate_workspace(ARRANGEMENT)
+    assert transport._playback_row.indexOf(transport.generate_btn) >= 0
     assert not qt_app.timeline_dock.isHidden()
 
 

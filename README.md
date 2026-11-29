@@ -11,7 +11,7 @@ with Audio8 voice cloning built in as a second engine. KokoroHF is a distributio
 [CoffeeMethod’s KokoroGUI](https://github.com/CoffeeMethod/KokoroGUI) with a Windows installer
 and optional private Hugging Face rendering.
 
-[Windows beta and checksum](https://github.com/asparks1987/KokoroHF/releases/tag/v4.0.2)
+[Windows releases and checksums](https://github.com/asparks1987/KokoroHF/releases)
 · [Installation and audiobook guide](https://asparks1987.github.io/KokoroHF/install.html)
 
 <img width="1600" height="1000" alt="KokoroHF 4.0: transcript and settings tabs over a seconds-axis timeline and transport, dark theme" src="docs/assets/shell_dark.png" />
@@ -30,7 +30,7 @@ https://github.com/user-attachments/assets/c75e7141-5d73-40f4-b182-d4f5bc49ad1e
 -   **Two engines.** Kokoro's named and mixable voices in 8 languages, and Audio8, which clones a
     voice from a short recording. Each character picks its own.
 -   **Audio8 GPU rendering.** Use local CUDA or send Audio8 synthesis to your private Hugging Face
-    ZeroGPU Space. Choose the render location under Settings > Performance.
+    dedicated GPU Space. Choose the render location under Settings > Performance.
 -   **Non-destructive FX.** A Pedalboard chain (compressor, EQ, reverb, convolution reverb, delay
     and more) applied on playback and export, per project, character or clip.
 -   **Dubbing.** Subtitle import, fit-to-slot timing, the original dialogue and a reference video
@@ -73,15 +73,33 @@ update does to existing projects.
 
 ## Windows installer
 
-Download the Windows 11 x64 MSI from the release page and compare its SHA-256
-with the attached checksum. The beta is unsigned. The MSI provides the
+Download the Windows 11 x64 MSI from the newest prerelease and compare its
+SHA-256 with the attached checksum. The beta is unsigned. The MSI provides the
 desktop runtime, and **Finish** opens setup for an optional private Hugging
-Face Gradio ZeroGPU Space. You can choose **Skip for now** or return via
+Face Gradio dedicated GPU Space. You can choose **Skip for now** or return via
 **Options → Hugging Face Space**.
 
+Choose Local for your own GPU or CPU, or connect a private Hugging Face Space
+using [Nvidia T4](deploy/space/README.md) or [ZeroGPU](deploy/zerogpu/README.md).
+
 New installations store app data under `%LOCALAPPDATA%\KokoroHF`. Upgrades
-from 4.0.1 pick up the existing profile, saved credentials, and renderer. The
-installer places program files under `%LOCALAPPDATA%\Programs\KokoroHF`.
+from 4.0.1 pick up the existing profile, saved credentials, and renderer.
+The older 4.0.2 MSI installed program files under
+`%LOCALAPPDATA%\Programs\KokoroHF`. The Program Files installer starts with 4.0.3.
+
+### Enable local NVIDIA CUDA
+
+The MSI includes a CPU runtime for offline installation. On a machine with a
+compatible NVIDIA driver, the optional setup downloads a hash-verified CUDA
+12.8 PyTorch runtime to your Windows profile. Close KokoroHF, then run:
+
+```powershell
+$app = Join-Path $env:ProgramFiles 'KokoroHF'
+& "$app\runtime\python.exe" -E -s -B "$app\app\scripts\install_cuda.py"
+```
+
+Setup checks CUDA on your GPU before enabling the runtime. Reopen KokoroHF
+and choose **Options → Device → CUDA** for local rendering.
 
 ## Install from source
 
@@ -116,21 +134,53 @@ Use Windows x64, PowerShell 7.2+, the .NET SDK and the Visual Studio C++ Build
 Tools with the x64 redistributable files. From the repository root run:
 
 ```powershell
-.\build-msi.ps1 -Version 4.0.2
+.\build-msi.ps1 -Version 0.0.0
 ```
 
 The installer and checksum appear in `dist\installer`. The script downloads
 the pinned, hash-verified Python runtime and Windows wheels and runs an
-offline runtime smoke test before packaging. To test a silent installation
-and uninstall, run `scripts\test-msi.ps1` on a clean Windows account. Pass
-`-SigningThumbprint` when you have an Authenticode certificate and SignTool.
+offline runtime smoke test before packaging. The built MSI installs for all
+users under `%ProgramFiles%\KokoroHF`, creates desktop and Start menu
+shortcuts, and registers an uninstaller under **Settings → Apps → Installed
+apps**. Installation and removal require administrator approval. The
+installer leaves per-user projects and profiles in place. When moving from
+the 4.0.2 per-user MSI, uninstall that version before installing this build.
 
-To publish a beta from the fork, enable Actions and set the Pages source to
-GitHub Actions. Push the reviewed source to `main` and tag it `v4.0.2`. The
-release workflow publishes only after the MSI smoke test passes. Pages
-checks the MSI and checksum links before deploying.
+To test installation and removal, run `scripts\test-msi.ps1` from an elevated
+PowerShell session on a clean Windows machine. Pass `-SigningThumbprint` to
+the builder when you have an Authenticode certificate and SignTool.
+
+## Release a version
+
+Commit and push to `main` normally. Source runs report `development`. Preview
+installer builds in GitHub Actions default to version `0.0.0` and stay as
+workflow artifacts.
+
+To ship, tag the exact reviewed commit on `main` with an unused version higher
+than the current release. For example, from that commit run:
+
+```powershell
+git tag v4.0.3
+git push origin v4.0.3
+```
+
+GitHub Actions builds and tests the MSI from that commit, stamps the tag version
+into the installer and app, then publishes an unsigned prerelease with its
+checksum and generated notes. Pages updates its download links from the newest
+published release with both assets. Request one release at a time. If publishing
+fails after the build succeeds, use **Re-run failed jobs** to resume with the
+same installer files.
 
 ## Usage
+
+When you connect a private KokoroHF Space or start a cloud render, the app
+checks for bundled worker updates. A Hugging Face token with write access
+lets it install updates and wait for the Space to restart automatically.
+
+Choose **Workspace > Arrangement** for a full-width timeline, a compact
+playback and generation bar above it, and the transcript and editing tabs
+below. Pair it with **Options > Theme > Studio** for the slate and teal
+palette. KokoroHF remembers your layout separately for each workspace.
 
 Run `python main.py`, or double-click `run.bat` on Windows.
 

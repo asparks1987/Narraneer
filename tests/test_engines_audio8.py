@@ -91,7 +91,8 @@ def test_config_schema_shape(audio8_engine):
     assert by_key["gpu_workers"].max == audio8_tts.AUDIO8_MAX_GPU_WORKERS
     assert by_key["gpu_batch_size"].max == 8
     assert by_key["render_location"].default == "local"
-    assert by_key["space_batch_size"].default == 4
+    assert by_key["space_batch_size"].default == 1
+    assert by_key["space_batch_size"].max == 128
     # Model-specific sampling knobs get their own group, not Generation/Advanced.
     assert by_key["max_new_tokens"].group == "Model"
     assert by_key["temperature"].group == "Model"

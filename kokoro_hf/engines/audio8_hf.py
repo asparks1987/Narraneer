@@ -1,4 +1,4 @@
-"""Authenticated, per-render Audio8 sessions on the KokoroHF ZeroGPU Space."""
+"""Authenticated, per-render Audio8 sessions on the KokoroHF dedicated GPU Space."""
 from __future__ import annotations
 
 import json
@@ -23,8 +23,8 @@ from kokoro_hf.engines import hf_credentials, hf_setup
 
 MODEL_REVISION = "20e519d6e2c485ea1544f95f1fcaa6de6712bfc2"
 SAMPLE_RATE = 44100
-SPACE_HARDWARE = "zero-a10g"
-PROTOCOL = 2
+PROTOCOL = 3
+MAX_SPACE_BATCH = 128
 
 
 class Audio8SpaceError(RuntimeError):
@@ -32,10 +32,6 @@ class Audio8SpaceError(RuntimeError):
 
 
 class _ReferenceExpired(Audio8SpaceError):
-    pass
-
-
-class _GpuTimeout(Audio8SpaceError):
     pass
 
 
@@ -50,7 +46,7 @@ class _Request:
 
 
 def checked_space(get, repo=None):
-    """Resolve the signed-in user's renderer and require private ZeroGPU."""
+    """Resolve the signed-in user's renderer and require private dedicated GPU."""
     hub = "https://huggingface.co/api"
     owner = get(f"{hub}/whoami-v2")["name"]
     default_repo = repo is None
@@ -68,9 +64,9 @@ def checked_space(get, repo=None):
         info = get(f"{hub}/spaces/{repo}")
     runtime = info.get("runtime") or get(f"{hub}/spaces/{repo}/runtime")
     hardware = runtime.get("hardware", {})
-    if info.get("private") is not True or info.get("sdk") != "gradio" or hardware.get("current") != SPACE_HARDWARE:
-        raise Audio8SpaceError(f"Audio8 requires {repo} to be a private Gradio Space running ZeroGPU.")
-    if hardware.get("requested") not in (None, SPACE_HARDWARE):
+    if info.get("private") is not True or info.get("sdk") != "gradio" or not hardware.get("current"):
+        raise Audio8SpaceError(f"Audio8 requires {repo} to be a private Gradio Space with active hardware.")
+    if hardware.get("requested") not in (None, hardware.get("current")):
         raise Audio8SpaceError(f"Wait for the hardware change on {repo} to finish before rendering.")
     stage = runtime.get("stage")
     if stage in ("BUILD_ERROR", "RUNTIME_ERROR", "CONFIG_ERROR", "PAUSED"):
@@ -86,17 +82,19 @@ def checked_space(get, repo=None):
 def _job_error(exc):
     if isinstance(exc, Audio8SpaceError):
         return exc
+    if isinstance(exc, hf_setup.SetupError):
+        return Audio8SpaceError(str(exc))
     response = getattr(exc, "response", None)
     status = getattr(response, "status_code", None)
     message = str(exc).lower()
     if "audio8_reference_expired" in message:
         return _ReferenceExpired("The Audio8 reference expired in the Space.")
-    if status == 429 or "quota" in message or "gpu time remaining" in message:
-        return Audio8SpaceError("Hugging Face ZeroGPU quota or rate limit reached. Retry after it resets.")
+    if "quota" in message or "gpu time remaining" in message:
+        return Audio8SpaceError("ZeroGPU quota exhausted. Retry after it resets or connect a dedicated Space.")
+    if status == 429:
+        return Audio8SpaceError("Hugging Face rate limit reached. Retry later.")
     if status in (401, 403, 404) or "repositorynotfound" in type(exc).__name__.lower():
         return Audio8SpaceError("Cannot access your private Audio8 Space. Check hf auth login and the Space permissions.")
-    if "gpu" in message and ("gpu timeout" in message or "gpu duration" in message or "time limit" in message):
-        return _GpuTimeout("The Audio8 batch exceeded its ZeroGPU time limit.")
     if isinstance(exc, (ConnectionError, TimeoutError)) or any(
         part in type(exc).__name__.lower() for part in ("transport", "connect", "timeout", "network")
     ):
@@ -109,9 +107,9 @@ def _job_error(exc):
 class Audio8SpaceRun:
     """Batch compatible pending segments from clip workers into one GPU queue."""
 
-    def __init__(self, cancel_event, batch_size=4, on_status=None, *, token=None, repo=None):
+    def __init__(self, cancel_event, batch_size=1, on_status=None, *, token=None, repo=None):
         self.cancel = cancel_event
-        self.batch_size = max(1, min(int(batch_size), 16))
+        self.batch_size = max(1, min(int(batch_size), MAX_SPACE_BATCH))
         self.on_status = on_status
         self._downloads = TemporaryDirectory(prefix="kokorohf-audio8-", ignore_cleanup_errors=True)
         self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="audio8-space")
@@ -231,36 +229,61 @@ class Audio8SpaceRun:
             return response.json()
 
         repo, url = checked_space(get, self._repo or hf_setup.selected_repo())
-        health = retry(lambda: httpx.post(f"{url.rstrip('/')}/gradio_api/run/audio8_status",
-                                          headers=headers, json={"data": []}, timeout=12))
-        if health.status_code == 404:
-            raise Audio8SpaceError(f"Deploy the Audio8 worker to {repo} before choosing ZeroGPU.")
-        health.raise_for_status()
-        try:
-            status = json.loads(health.json()["data"][0])
-        except (ValueError, TypeError, KeyError, IndexError) as exc:
-            raise Audio8SpaceError(f"Update the Audio8 worker on {repo} before rendering.") from exc
+        def report(message):
+            if self.on_status:
+                self.on_status(message, False)
+
+        fingerprint = hf_setup.sync_renderer(repo, token, self.cancel, report)
+        deadline = monotonic() + 900
+        waiting = False
+        while True:
+            health = retry(lambda: httpx.post(f"{url.rstrip('/')}/gradio_api/run/audio8_status",
+                                              headers=headers, json={"data": []}, timeout=12))
+            status = None
+            if health.is_success:
+                try:
+                    status = json.loads(health.json()["data"][0])
+                except (ValueError, TypeError, KeyError, IndexError):
+                    pass
+            elif not fingerprint or health.status_code not in (404, 429, 500, 502, 503, 504):
+                if health.status_code == 404:
+                    raise Audio8SpaceError(f"Deploy the Audio8 worker to {repo} before choosing Space rendering.")
+                health.raise_for_status()
+            if not fingerprint or (isinstance(status, dict) and status.get("deployment") == fingerprint):
+                break
+            stage = get(f"https://huggingface.co/api/spaces/{repo}/runtime").get("stage")
+            if stage in ("BUILD_ERROR", "RUNTIME_ERROR", "CONFIG_ERROR", "PAUSED"):
+                raise Audio8SpaceError(f"Audio8 Space is {stage}. Open {repo} to see its build logs.")
+            if monotonic() >= deadline:
+                raise Audio8SpaceError(f"The updated renderer on {repo} is still starting. Retry when it is running.")
+            if not waiting:
+                report("Waiting for Hugging Face to restart the renderer…")
+                waiting = True
+            self.cancel.wait(5)
         if (not isinstance(status, dict) or status.get("protocol") != PROTOCOL
                 or status.get("model_revision") != MODEL_REVISION or status.get("sample_rate") != SAMPLE_RATE
-                or status.get("max_batch", 0) < self.batch_size):
-            raise Audio8SpaceError("The Audio8 Space worker is incompatible with this KokoroHF version.")
+                or type(status.get("max_batch")) is not int or status["max_batch"] < 1):
+            raise Audio8SpaceError(f"Update audio8_worker.py on {repo} before rendering with this KokoroHF version.")
 
         self._client = retry(lambda: Client(
             url, hf_token=token, download_files=self._downloads.name, verbose=False,
-            analytics_enabled=False, max_workers=3, httpx_kwargs={"timeout": 75},
+            analytics_enabled=False, max_workers=3, httpx_kwargs={"timeout": httpx.Timeout(75, read=None)},
         ))
+        requested = self.batch_size
+        self.batch_size = min(requested, status["max_batch"])
         if self.on_status:
-            self.on_status(f"Rendering Audio8 on Hugging Face ZeroGPU ({repo}).", False)
+            message = f"Rendering Audio8 on Hugging Face ({repo})."
+            if self.batch_size < requested:
+                message += f" This Space limits batches to {self.batch_size} (requested {requested})."
+            self.on_status(message, False)
 
-    def _call(self, endpoint, *args, timeout=300):
+    def _call(self, endpoint, *args):
         self._check_cancel()
-        deadline = monotonic() + timeout
         job = self._client.submit(*args, api_name=endpoint)
         while not job.done():
-            if self.cancel.wait(0.2) or monotonic() >= deadline:
+            if self.cancel.wait(0.2):
                 job.cancel()
                 self._check_cancel()
-                raise Audio8SpaceError("Timed out waiting for the Audio8 Space. Check the Space queue and retry.")
         self._check_cancel()
         return job.result()
 
@@ -279,6 +302,14 @@ class Audio8SpaceRun:
     def _render_batch(self, batch):
         if self._client is None:
             self._connect()
+        # The first batch may have been queued before the Space advertised its limit.
+        return [
+            audio
+            for start in range(0, len(batch), self.batch_size)
+            for audio in self._render_request(batch[start:start + self.batch_size])
+        ]
+
+    def _render_request(self, batch):
         ref_id = self._prepare(batch[0])
         texts = [item.text for item in batch]
         start = monotonic()
@@ -290,9 +321,6 @@ class Audio8SpaceRun:
                 self._references.pop(batch[0].group[:2], None)
                 ref_id = self._prepare(batch[0])
                 path, info = self._call("/audio8_render", texts, batch[0].options, ref_id)
-            elif isinstance(error, _GpuTimeout) and len(batch) > 1:
-                middle = len(batch) // 2
-                return self._render_batch(batch[:middle]) + self._render_batch(batch[middle:])
             else:
                 if error is exc:
                     raise

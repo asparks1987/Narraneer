@@ -190,3 +190,22 @@ config_qt.json
 /.triton/
 /.venv-*/
 /characters/
+
+# Personal projects, references, and local credential files
+*.tbaw
+*.wav
+*.flac
+*.ogg
+*.mp3
+*.safetensors
+*.pth
+*.pt
+*.gguf
+.env.*
+!.env.example
+*.pem
+*.key
+/deploy/huggingface/
+/Command Prompt.lnk
+desktop.ini
+/Start-KokoroHF-IPv4.bat

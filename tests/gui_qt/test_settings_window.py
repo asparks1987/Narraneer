@@ -106,13 +106,13 @@ def test_threads_are_per_engine(qt_app, window):
 def test_audio8_zero_gpu_route_is_saved_per_engine(qt_app, window):
     form = window.engine_forms["audio8"]
     location = form.widget_for("render_location")
-    location.setCurrentIndex(location.findData("zerogpu"))
-    form.widget_for("space_batch_size").setValue(16)
+    location.setCurrentIndex(location.findData("space"))
+    form.widget_for("space_batch_size").setValue(48)
     window.apply()
 
     settings = qt_app.engine_settings("audio8")
-    assert settings["render_location"] == "zerogpu"
-    assert settings["space_batch_size"] == 16
+    assert settings["render_location"] == "space"
+    assert settings["space_batch_size"] == 48
     assert "render_location" not in qt_app.engine_settings("kokoro")
 
 

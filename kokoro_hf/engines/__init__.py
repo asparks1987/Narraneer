@@ -23,7 +23,7 @@ BUILTIN_ENGINES = (
     ("audio8", "Audio8 TTS (voice cloning)", "kokoro_hf.engines.audio8_tts"),
     ("dummy", "Dummy (offline test tone)", "kokoro_hf.engines.dummy"),
     ("kokoro", "Kokoro (local)", "kokoro_hf.engines.kokoro"),
-    ("kokoro_hf", "Kokoro (Hugging Face ZeroGPU)", "kokoro_hf.engines.kokoro_hf"),
+    ("kokoro_hf", "Kokoro (Hugging Face Space)", "kokoro_hf.engines.kokoro_hf"),
 )
 
 ENTRY_POINT_GROUP = "kokorohf.engines"

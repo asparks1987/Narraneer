@@ -3,7 +3,6 @@ from hashlib import sha256
 from io import BytesIO
 import json
 from pathlib import Path
-import sys
 from time import perf_counter
 from zipfile import ZipFile
 
@@ -20,14 +19,16 @@ REVISION = "20e519d6e2c485ea1544f95f1fcaa6de6712bfc2"
 RATE = 44100
 MAX_UPLOAD = 32 * 1024 * 1024
 MAX_BATCH = 16
-PROTOCOL = 2
+PROTOCOL = 3
+# Increment when publishing changes to the bundled runtime files.
+DEPLOYMENT_REVISION = 1
+RUNTIME_FILES = ("app.py", "audio8_worker.py", "requirements.txt", "packages.txt")
 
 
-def _decode_attention(_requested_backend):
-    """Allow fused CUDA attention for the pinned model, with its math fallback."""
-    from torch.nn.attention import SDPBackend, sdpa_kernel
-
-    return sdpa_kernel([SDPBackend.FLASH_ATTENTION, SDPBackend.EFFICIENT_ATTENTION, SDPBackend.MATH])
+def _deployment_fingerprint():
+    root = Path(__file__).resolve().parent
+    files = [(root / name).read_bytes().replace(b"\r\n", b"\n") for name in RUNTIME_FILES]
+    return sha256(b"\0".join(files)).hexdigest()
 
 
 def _render_duration(inputs, options):
@@ -60,12 +61,9 @@ def add_audio8_endpoints():
     # outside the model's nn.Module tree and must be placed on CUDA separately.
     processor = AutoProcessor.from_pretrained(MODEL, revision=REVISION, trust_remote_code=True)
     model = AutoModel.from_pretrained(
-        MODEL, revision=REVISION, trust_remote_code=True, torch_dtype=torch.bfloat16,
+        MODEL, revision=REVISION, trust_remote_code=True, torch_dtype=torch.float32,
     ).to("cuda").eval()
-    model.load_codec(device="cuda", dtype=torch.bfloat16)
-    modeling = sys.modules[type(model).__module__]
-    if hasattr(modeling, "sdpa_kernel"):
-        modeling.sdpa_kernel = _decode_attention
+    model.load_codec(device="cuda", dtype=torch.float32)
 
     with gr.Tab("Audio8 voice cloning"):
         gr.Markdown("Voice-clone rendering for KokoroHF. Use the API from the desktop editor.")
@@ -157,8 +155,11 @@ def add_audio8_endpoints():
         return path, {"protocol": PROTOCOL, "model_revision": REVISION,
                       "gpu": gpu, "gpu_seconds": seconds, "items": items}
 
+    deployment = _deployment_fingerprint()
+
     def status():
         return json.dumps({"protocol": PROTOCOL, "model_revision": REVISION,
+                           "deployment": deployment,
                            "sample_rate": RATE, "max_batch": MAX_BATCH})
 
     prepared.click(prepare_reference, [reference, transcript, codes_state], [codes_state, info],

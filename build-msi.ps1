@@ -116,6 +116,21 @@ function Add-PayloadDirectory {
         $Writer.WriteAttributeString('Id', $id)
         $Writer.WriteAttributeString('Source', $file.FullName)
         $Writer.WriteAttributeString('KeyPath', 'yes')
+        if ($id -eq 'RuntimePythonw') {
+            # Windows Installer owns and removes both all-users shortcuts.
+            foreach ($destination in @('DesktopFolder', 'ProgramMenuFolder')) {
+                $Writer.WriteStartElement('Shortcut')
+                $Writer.WriteAttributeString('Id', "KokoroHF_$destination")
+                $Writer.WriteAttributeString('Directory', $destination)
+                $Writer.WriteAttributeString('Name', 'KokoroHF')
+                $Writer.WriteAttributeString('Description', 'Text-based audiobook editor')
+                $Writer.WriteAttributeString('Advertise', 'yes')
+                $Writer.WriteAttributeString('Arguments', '-E -s -B "[INSTALLFOLDER]app\main.py" --installed')
+                $Writer.WriteAttributeString('WorkingDirectory', 'INSTALLFOLDER')
+                $Writer.WriteAttributeString('Icon', 'KokoroHF.exe')
+                $Writer.WriteEndElement()
+            }
+        }
         $Writer.WriteEndElement()
         $Writer.WriteEndElement()
     }
@@ -155,9 +170,11 @@ Write-Host 'Installing hash-locked Windows wheels into the app-private runtime.'
 Invoke-Checked $python @('-I', '-B', '-m', 'pip', 'install', '--disable-pip-version-check', '--no-warn-script-location',
     '--no-compile', '--no-deps', '--require-hashes', '--only-binary=:all:', '-r', $requirements)
 Invoke-Checked $python @('-I', '-B', '-m', 'pip', 'check')
-foreach ($path in @('main.py', 'playback.py', 'kokoro_engine.py', 'kokoro_gui\__init__.py',
-    'LICENSE', 'presets\Default.json', 'deploy\zerogpu\app.py',
-    'deploy\zerogpu\audio8_worker.py', 'deploy\zerogpu\README.md',
+foreach ($path in @('main.py', 'playback.py', 'kokoro_engine.py', 'kokoro_gui\__init__.py', 'scripts\install_cuda.py',
+    'LICENSE', 'presets\Default.json', 'deploy\space\app.py',
+    'deploy\space\audio8_worker.py', 'deploy\space\README.md',
+    'deploy\space\requirements.txt', 'deploy\space\packages.txt',
+    'deploy\zerogpu\app.py', 'deploy\zerogpu\audio8_worker.py', 'deploy\zerogpu\README.md',
     'deploy\zerogpu\requirements.txt', 'deploy\zerogpu\packages.txt')) {
     Copy-ApprovedFile $path
 }
@@ -165,6 +182,7 @@ $packageDirectory = Join-Path $PSScriptRoot 'kokoro_hf'
 foreach ($source in (Get-ChildItem -LiteralPath $packageDirectory -Recurse -File | Where-Object Extension -In '.py', '.svg')) {
     Copy-ApprovedFile ([IO.Path]::GetRelativePath($PSScriptRoot, $source.FullName))
 }
+[IO.File]::WriteAllText((Join-Path $app 'kokoro_hf\_build_version.py'), "APP_VERSION = '$Version'" + [Environment]::NewLine)
 Copy-Item -LiteralPath (Join-Path $pack 'THIRD-PARTY.md'), $requirements -Destination $app
 Invoke-Checked $python @('-E', '-s', '-B', (Join-Path $app 'main.py'), '--self-test')
 

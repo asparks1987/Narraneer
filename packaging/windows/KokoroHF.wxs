@@ -1,42 +1,37 @@
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
      xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
   <Package Name="KokoroHF" Manufacturer="KokoroHF" Version="$(var.Version)"
-           UpgradeCode="11E81A55-36D1-4817-9936-4D862CAFDB0D" Scope="perUser"
+           UpgradeCode="1B397FD0-1F31-4B97-A070-A6370CBDAF25" Scope="perMachine"
            InstallerVersion="500" Compressed="yes">
-    <MajorUpgrade DowngradeErrorMessage="A newer version of KokoroHF is already installed." />
+    <MajorUpgrade Schedule="afterInstallInitialize"
+                  DowngradeErrorMessage="A newer version of KokoroHF is already installed." />
+    <!-- Migrate pre-reset per-machine installs when public versioning restarts at 0.0.1. -->
+    <Upgrade Id="38E56827-EA47-4198-845D-9696341AE831">
+      <UpgradeVersion Maximum="0.0.5" IncludeMaximum="yes" Property="KOKOROHF_LEGACY_INSTALLED" />
+      <UpgradeVersion Minimum="0.0.5" IncludeMinimum="no" OnlyDetect="yes"
+                      Property="KOKOROHF_NEWER_LEGACY_INSTALLED" />
+    </Upgrade>
+    <Launch Condition="Installed OR NOT KOKOROHF_NEWER_LEGACY_INSTALLED"
+            Message="A newer legacy version of KokoroHF is already installed." />
     <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
     <Launch Condition="Installed OR (VersionNT64 AND WINDOWSBUILD &gt;= 22000)"
             Message="KokoroHF requires Windows 11 x64." />
-    <Property Id="ARPPRODUCTICON" Value="ProductIcon" />
+    <Property Id="ARPPRODUCTICON" Value="KokoroHF.exe" />
     <Property Id="ARPURLINFOABOUT" Value="https://asparks1987.github.io/KokoroHF/" />
     <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT" Value="Open KokoroHF and set up Hugging Face" />
     <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOX" Value="1" />
-    <Icon Id="ProductIcon" SourceFile="$(var.Stage)\runtime\pythonw.exe" />
+    <Icon Id="KokoroHF.exe" SourceFile="$(var.Stage)\runtime\pythonw.exe" />
     <WixVariable Id="WixUILicenseRtf" Value="$(var.LicenseRtf)" />
-    <StandardDirectory Id="LocalAppDataFolder">
-      <Directory Id="UserPrograms" Name="Programs">
-        <Directory Id="INSTALLFOLDER" Name="KokoroHF" />
-      </Directory>
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="KokoroHF" />
     </StandardDirectory>
-    <StandardDirectory Id="ProgramMenuFolder">
-      <Directory Id="KokoroMenu" Name="KokoroHF">
-        <Component Id="StartMenuShortcut" Guid="*">
-          <Shortcut Id="KokoroShortcut" Name="KokoroHF" Description="Text-based audiobook editor"
-                    Target="[INSTALLFOLDER]runtime\pythonw.exe"
-                    Arguments="-E -s &quot;[INSTALLFOLDER]app\main.py&quot; --installed"
-                    WorkingDirectory="INSTALLFOLDER" />
-          <RemoveFolder Id="KokoroMenu" On="uninstall" />
-          <RegistryValue Root="HKCU" Key="Software\KokoroHF\Installer" Name="Shortcut"
-                         Type="integer" Value="1" KeyPath="yes" />
-        </Component>
-      </Directory>
-    </StandardDirectory>
+    <StandardDirectory Id="DesktopFolder" />
+    <StandardDirectory Id="ProgramMenuFolder" />
     <Feature Id="KokoroHF" Title="KokoroHF" Level="1">
       <ComponentGroupRef Id="Payload" />
-      <ComponentRef Id="StartMenuShortcut" />
     </Feature>
     <CustomAction Id="LaunchKokoroHF" FileRef="RuntimePythonw"
-                  ExeCommand="-E -s &quot;[INSTALLFOLDER]app\main.py&quot; --installed"
+                  ExeCommand="-E -s -B &quot;[INSTALLFOLDER]app\main.py&quot; --installed"
                   Return="asyncNoWait" Impersonate="yes" />
     <Property Id="WINDOWSBUILD">
       <RegistrySearch Id="ReadWindowsBuild" Root="HKLM" Key="SOFTWARE\Microsoft\Windows NT\CurrentVersion"
@@ -45,7 +40,7 @@
     <ui:WixUI Id="WixUI_Minimal" />
     <UI>
       <Publish Dialog="ExitDialog" Control="Finish" Event="DoAction" Value="LaunchKokoroHF"
-               Condition="WIXUI_EXITDIALOGOPTIONALCHECKBOX = 1 AND NOT Installed AND NOT WIX_UPGRADE_DETECTED" />
+               Condition="WIXUI_EXITDIALOGOPTIONALCHECKBOX = 1 AND NOT Installed AND NOT WIX_UPGRADE_DETECTED AND NOT KOKOROHF_LEGACY_INSTALLED" />
     </UI>
   </Package>
 </Wix>

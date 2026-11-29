@@ -1,6 +1,7 @@
 """Tests for the engine backend abstraction (kokoro_hf/engines/) -
 PLAN_qt_and_engine_abstraction.md workstream 1."""
 import asyncio
+import os
 from unittest.mock import MagicMock
 
 import pytest
@@ -9,6 +10,7 @@ from kokoro_hf.engines import registry
 from kokoro_hf.engines.base import ConfigField, EngineCapabilities, VoiceInfo
 from kokoro_hf.engines.dummy import DummyBackendAdapter, DummyEngine
 from kokoro_hf.engines.kokoro import LANGUAGES, VOICE_DB, KokoroBackendAdapter, OUTPUT_FORMAT_CHOICES
+from kokoro_hf.engines.voice_store import EmbeddingStore, ReferenceStore
 
 
 def test_kokoro_registered_by_default():
@@ -87,6 +89,37 @@ def test_get_voices_lists_custom_voice_files_after_the_builtins(engine, isolated
 
     assert voices[-1] == VoiceInfo(id="MyMix", display_name="MyMix", lang_code=None, is_custom=True)
     assert [v.id for v in voices[:-1]] == VOICE_DB["a"]
+
+
+@pytest.mark.parametrize("locked_scope", ["global", "project"])
+def test_voice_stores_keep_voices_from_readable_locations(tmp_path, monkeypatch, locked_scope):
+    global_dir = tmp_path / "custom_voices"
+    project_dir = tmp_path / "project"
+    stores = (EmbeddingStore("kokoro", ".pt", lambda: str(global_dir)),
+              ReferenceStore("audio8", lambda: str(global_dir / "audio8_refs")))
+    blocked = set()
+    for store, extensions in zip(stores, ((".pt",), (".wav", ".txt"))):
+        project, global_store = map(os.path.normpath, store.search_dirs(str(project_dir)))
+        blocked.add(project if locked_scope == "project" else global_store)
+        for directory, name in ((project, "project_voice"), (global_store, "global_voice")):
+            os.makedirs(directory)
+            for extension in extensions:
+                with open(os.path.join(directory, name + extension), "wb"):
+                    pass
+
+    listdir = os.listdir
+
+    def listdir_with_denial(directory):
+        if os.path.normpath(directory) in blocked:
+            raise PermissionError(directory)
+        return listdir(directory)
+
+    monkeypatch.setattr(os, "listdir", listdir_with_denial)
+    expected = "global_voice" if locked_scope == "project" else "project_voice"
+    for store in stores:
+        assert store.list_voices(str(project_dir)) == [expected]
+    with pytest.raises(PermissionError):
+        stores[1].list_references(str(project_dir), require_access=True)
 
 
 def test_schemas_are_readable_without_building_a_backend():

@@ -73,6 +73,7 @@ class TransportDock(QDockWidget):
         # Row 1: transport
         row1 = QHBoxLayout()
         row1.setSpacing(4)
+        self._playback_row = row1
         # Painted glyphs rather than Fusion's SP_Media* pixmaps or the
         # U+23F5-family characters: the pixmaps are the 2000s look this
         # dock is trying to shed, the characters depend on installed fonts
@@ -123,6 +124,8 @@ class TransportDock(QDockWidget):
 
         # Row 2: generate
         row2 = QHBoxLayout()
+        row2.setSpacing(4)
+        self._generation_row = row2
         self.preview_btn = QPushButton("Preview")
         self.preview_btn.clicked.connect(self.app.preview_conversion)
         row2.addWidget(self.preview_btn)
@@ -165,9 +168,27 @@ class TransportDock(QDockWidget):
         self.progress_bar.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(self.progress_bar)
 
-        layout.addStretch(1)
+        self._transport_layout = layout
+        self._compact = False
         self.setWidget(content)
         self._refresh_format()
+
+    def set_compact(self, compact: bool) -> None:
+        if compact == self._compact:
+            return
+        self._compact = compact
+        buttons = (self.preview_btn, self.generate_btn, self.cancel_btn)
+        if compact:
+            for button in buttons:
+                self._generation_row.removeWidget(button)
+                self._playback_row.addWidget(button)
+            self._transport_layout.removeItem(self._generation_row)
+        else:
+            self._transport_layout.insertLayout(1, self._generation_row)
+            for button in buttons:
+                self._playback_row.removeWidget(button)
+                self._generation_row.insertWidget(self._generation_row.count() - 1, button)
+        self.widget().updateGeometry()
 
     def _apply_icons(self) -> None:
         pal = theme.current()

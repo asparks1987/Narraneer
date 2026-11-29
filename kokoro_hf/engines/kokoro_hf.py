@@ -1,4 +1,4 @@
-"""Kokoro inference on the signed-in user's private Gradio ZeroGPU Space."""
+"""Kokoro inference on the signed-in user's private Gradio dedicated GPU Space."""
 import tempfile
 import threading
 from pathlib import Path
@@ -16,7 +16,7 @@ from kokoro_hf.engines.registry import register_engine
 
 class RemoteModel(ModelBase):
     engine_id = "kokoro_hf"
-    display_name = "Kokoro (Hugging Face ZeroGPU)"
+    display_name = "Kokoro (Hugging Face Space)"
     concurrency = "shared"
 
     def __init__(self):
@@ -43,7 +43,7 @@ class RemoteModel(ModelBase):
             self.client = None
         self.downloads = tempfile.TemporaryDirectory(prefix="kokorohf-hf-")
         self.client = Client(url, hf_token=token,
-                             download_files=self.downloads.name, verbose=False)
+                             download_files=self.downloads.name, verbose=False, analytics_enabled=False)
         self.connection = (token, repo)
 
     def synthesize(self, text, voice, speed, lang_code, params):

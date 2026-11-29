@@ -29,7 +29,11 @@ def prepare_storage() -> None:
     time. The voices dir stays put: moving a user's voices would lose them.
     Idempotent; the app calls it at startup and `KokoroEngine` on init."""
     global CACHE_DIR
-    ensure_private_dir(CUSTOM_VOICES_DIR, fallback=False)
+    try:
+        ensure_private_dir(CUSTOM_VOICES_DIR, fallback=False)
+    except PermissionError:
+        # A locked voice library must not block project or built-in voices.
+        pass
     CACHE_DIR = ensure_private_dir(CACHE_DIR)
 
 

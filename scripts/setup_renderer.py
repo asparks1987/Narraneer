@@ -1,4 +1,4 @@
-"""Publish just the render worker to the user's private, free ZeroGPU Space."""
+"""Publish just the render worker to the user's private dedicated GPU Space."""
 import argparse
 from getpass import getpass
 from pathlib import Path
@@ -10,7 +10,10 @@ import requests
 from huggingface_hub import CommitOperationAdd, HfApi, get_token, login
 from huggingface_hub.errors import RepositoryNotFoundError
 
-from kokoro_hf.engines.hf_setup import LEGACY_SPACE_NAME, SPACE_NAME, _validated_name
+from kokoro_hf.engines.hf_setup import (
+    DEPLOY_DIR, LEGACY_SPACE_NAME, SPACE_NAME, ZERO_GPU,
+    SetupError, _validated_name, create_renderer_space,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 FILES = ["app.py", "audio8_worker.py", "README.md", "requirements.txt", "packages.txt"]
@@ -53,6 +56,8 @@ def main():
     parser.add_argument("--existing", action="store_true", help="Update the existing Space only.")
     parser.add_argument("--smoke", action="store_true", help="Test the published worker without uploading.")
     parser.add_argument("--space", help="Space name within your Hugging Face account.")
+    parser.add_argument("--hardware", choices=("zerogpu", "t4"), default="zerogpu",
+                        help="Hardware for a new Space. The t4 option lets you select a dedicated tier in the browser.")
     args = parser.parse_args()
     if args.smoke and not args.space:
         smoke_test()
@@ -91,20 +96,21 @@ def main():
         if info is None:
             if args.existing or args.check:
                 raise RuntimeError(f"Cannot find {repo} using this login. Verify the Space and token permissions.") from None
-            api.create_repo(repo, repo_type="space", private=True, space_sdk="gradio",
-                            space_hardware="zero-a10g")
+            create_renderer_space(api, repo, get_token(), ZERO_GPU if args.hardware == "zerogpu" else None)
             info = retry_connection(lambda: api.space_info(repo, timeout=12))
     runtime = info.runtime or retry_connection(lambda: api.get_space_runtime(repo))
+    hardware = runtime.requested_hardware or runtime.hardware
     if (not info.private or info.sdk != "gradio"
-            or (runtime.requested_hardware or runtime.hardware) != "zero-a10g"):
-        raise RuntimeError(f"{repo} must be a private Gradio Space configured for ZeroGPU.")
+            or not hardware or (args.hardware == "t4" and hardware.startswith("cpu-"))):
+        raise RuntimeError(f"{repo} must be a private Gradio Space. Select your GPU tier or ZeroGPU at "
+                           f"https://huggingface.co/spaces/{repo}/settings and rerun setup.")
     files = {entry.rfilename for entry in info.siblings or []}
     if files - set(FILES) - {".gitattributes"}:
         raise RuntimeError(f"{repo} contains other files. Setup stopped before uploading.")
-    print(f"{repo} is private on ZeroGPU. Revision {info.sha}, status {runtime.stage}.", flush=True)
+    print(f"{repo} is private on dedicated GPU. Revision {info.sha}, status {runtime.stage}.", flush=True)
     if args.check:
         return
-    worker_dir = ROOT / "deploy" / "zerogpu"
+    worker_dir = DEPLOY_DIR / ("zerogpu" if (runtime.requested_hardware or runtime.hardware) == ZERO_GPU else "space")
     commit = api.create_commit(
         repo_id=repo, repo_type="space", parent_commit=info.sha,
         operations=[CommitOperationAdd(path_in_repo=name, path_or_fileobj=worker_dir / name) for name in FILES],
@@ -119,7 +125,7 @@ def main():
         if runtime.stage != previous:
             print(f"Space status: {runtime.stage}", flush=True)
             previous = runtime.stage
-        if runtime.stage == "RUNNING" and runtime.hardware == "zero-a10g":
+        if runtime.stage == "RUNNING" and runtime.hardware == hardware:
             break
         if runtime.stage in ("BUILD_ERROR", "RUNTIME_ERROR", "CONFIG_ERROR", "PAUSED"):
             raise RuntimeError("Open the Space logs at the URL above for details.")
@@ -136,3 +142,5 @@ if __name__ == "__main__":
         raise SystemExit("Hugging Face connection failed.\n"
                          "Test from PowerShell: curl.exe -i https://huggingface.co/api/whoami-v2\n"
                          "An HTTP 401 confirms the login endpoint is reachable. Then rerun setup.") from None
+    except SetupError as error:
+        raise SystemExit(f"{error}\n{error.link}".strip()) from None

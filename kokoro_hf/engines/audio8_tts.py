@@ -46,7 +46,7 @@ from kokoro_hf.engines.base import (
     BackendHooksMixin, ConfigField, ConfigFieldType, EngineCapabilities, Synthesis, common_fields,
 )
 from kokoro_hf.engines.registry import register_engine
-from kokoro_hf.engines.audio8_hf import Audio8SpaceRun
+from kokoro_hf.engines.audio8_hf import Audio8SpaceRun, MAX_SPACE_BATCH
 from kokoro_hf.engines.voice_store import ReferenceStore
 
 TTS_MODEL_ID = "Audio8/Audio8-TTS-Preview-0.6b"
@@ -178,78 +178,10 @@ def _get_model(device=None):
         return _model, _processor
 
 
-def _enable_fast_attention(model):
-    """Prefer fused CUDA SDPA kernels for Audio8's autoregressive steps.
-
-    The Audio8 Preview remote model wraps its decode-time slow step in an
-    explicit ``SDPBackend.MATH`` context. On CUDA this bypasses Flash/Efficient
-    Attention and is dramatically slower. Replace that context factory in the
-    loaded remote module with an ordered CUDA preference that still includes
-    MATH as a correctness fallback. The model's weights and sampling settings
-    are unchanged.
-    """
-    if getattr(model, "device", None) is None or model.device.type != "cuda":
-        return
-    try:
-        import torch
-
-        module = __import__(model.__class__.__module__, fromlist=["sdpa_kernel"])
-        if getattr(module, "_kokorohf_fast_sdpa", False):
-            return
-        attention = torch.nn.attention
-        module.sdpa_kernel = lambda _requested: attention.sdpa_kernel([
-            attention.SDPBackend.FLASH_ATTENTION,
-            attention.SDPBackend.EFFICIENT_ATTENTION,
-            attention.SDPBackend.MATH,
-        ])
-        module._kokorohf_fast_sdpa = True
-    except Exception as e:
-        # Keep the stock remote implementation if a future torch/model pair
-        # does not expose the attention API used by this optimization.
-        print(f"Audio8 fast attention unavailable; using default SDPA: {e}")
-
-
-def _enable_fast_sampling(model):
-    """Replace Audio8's full-vocabulary sort with an equivalent top-k pass.
-
-    The remote implementation sorts all ~155k vocabulary scores on every
-    frame, although it immediately discards everything after top-k (50 by
-    default). ``topk`` plus the same cumulative-probability cutoff preserves
-    the candidate distribution while avoiding that O(V log V) sort.
-    """
-    try:
-        import torch
-
-        module = __import__(model.__class__.__module__, fromlist=[
-            "ArkttsLegacyTopKTopPLogitsProcessor",
-        ])
-        processor_class = module.ArkttsLegacyTopKTopPLogitsProcessor
-        if getattr(processor_class, "_kokorohf_fast_sampling", False):
-            return
-
-        def _fast_call(self, input_ids, scores):
-            del input_ids
-            k = min(self.top_k, scores.shape[-1])
-            top_scores, top_indices = torch.topk(scores, k, dim=-1)
-            cumulative = torch.cumsum(torch.softmax(top_scores, dim=-1), dim=-1)
-            keep = cumulative <= self.top_p
-            keep[..., 0] = True
-            allowed = torch.zeros_like(scores, dtype=torch.bool)
-            allowed.scatter_(1, top_indices, keep)
-            return scores.masked_fill(~allowed, float("-inf"))
-
-        processor_class.__call__ = _fast_call
-        processor_class._kokorohf_fast_sampling = True
-    except Exception as e:
-        print(f"Audio8 fast sampling unavailable; using default filter: {e}")
-
-
 def _load_model_instance(auto_model, target_device):
     model = auto_model.from_pretrained(TTS_MODEL_ID, trust_remote_code=True)
     model = model.to(target_device)
     model.eval()
-    _enable_fast_attention(model)
-    _enable_fast_sampling(model)
     return model
 
 
@@ -339,7 +271,7 @@ class Audio8Model(ModelBase):
     def synthesize(self, text, voice, speed, lang_code, params):
         """`voice` is an already resolved reference wav path; its transcript
         is read from the sidecar `.txt` here."""
-        if params.get("render_location") == "zerogpu":
+        if params.get("render_location") == "space":
             return next(self.iter_space_synthesis([text], params))
         transcript = self._engine.resolve_voice_transcript(voice)
         return Synthesis(self._engine.generate_segment(text, voice, transcript, speed, lang_code), [])
@@ -416,20 +348,18 @@ class Audio8Engine(EngineRunner):
         # ref-codes cache (see `warm_reference_codes`).
         self._warmed_project_dir = None
 
-        ensure_private_dir(AUDIO8_REFS_DIR, fallback=False)
-
     @contextmanager
     def space_run(self, config):
         existing = config.get("_audio8_space_run")
         if existing is not None:
             yield existing
             return
-        with Audio8SpaceRun(self.cancel_event, config.get("space_batch_size", 4), self.on_status) as run:
+        with Audio8SpaceRun(self.cancel_event, config.get("space_batch_size", 1), self.on_status) as run:
             yield run
 
     async def generate_preview(self, text, voice, speed, output_path, extra_config=None, **kwargs):
         config = dict(extra_config or {})
-        if config.get("render_location") != "zerogpu":
+        if config.get("render_location") != "space":
             return await super().generate_preview(text, voice, speed, output_path, config, **kwargs)
         self.cancel_event.clear()
         with self.space_run(config) as run:
@@ -437,7 +367,7 @@ class Audio8Engine(EngineRunner):
             return await super().generate_preview(text, voice, speed, output_path, config, **kwargs)
 
     async def generate_dirty_clips(self, clips_with_configs, progress_callback=None):
-        if not clips_with_configs or clips_with_configs[0][2].get("render_location") != "zerogpu":
+        if not clips_with_configs or clips_with_configs[0][2].get("render_location") != "space":
             return await super().generate_dirty_clips(clips_with_configs, progress_callback)
         self.cancel_event.clear()
         with self.space_run(clips_with_configs[0][2]) as run:
@@ -448,7 +378,7 @@ class Audio8Engine(EngineRunner):
             return await super().generate_dirty_clips(items, progress_callback)
 
     async def _process_text_async(self, text, config):
-        if config.get("render_location") != "zerogpu":
+        if config.get("render_location") != "space":
             return await super()._process_text_async(text, config)
         with self.space_run(config) as run:
             return await super()._process_text_async(text, {**config, "_audio8_space_run": run})
@@ -472,6 +402,8 @@ class Audio8Engine(EngineRunner):
         if ref_wav and not (os.path.isabs(ref_wav) and os.path.isfile(ref_wav)):
             ref_wav = self.resolve_voice_path(ref_wav, config.get("project_dir"))
         return {
+            # Stock attention and sampling replace the previous optimized inference path.
+            "inference_revision": 2,
             "ref_transcript": self.resolve_voice_transcript(ref_wav),
             "max_new_tokens": config.get("max_new_tokens", 1024),
             "temperature": config.get("temperature", 0.8),
@@ -698,7 +630,7 @@ class Audio8Engine(EngineRunner):
         project's own refs (grill TB7, revised: derived data lives in this
         machine's cache, so a flag written on another machine is ignored)."""
         _index, _text, config = chunk_data
-        if config.get("render_location") == "zerogpu":
+        if config.get("render_location") == "space":
             with self.space_run(config) as run:
                 return super().process_chunk_task(
                     (_index, _text, {**config, "_audio8_space_run": run}), progress_callback,
@@ -760,10 +692,10 @@ class Audio8BackendAdapter(BackendHooksMixin):
             # logical CPU count.
             *common_fields(max_threads=AUDIO8_MAX_THREADS, pitch=False),
             ConfigField("render_location", "Render Location", ConfigFieldType.CHOICE,
-                        default="local", choices=[("Local", "local"), ("Hugging Face ZeroGPU", "zerogpu")],
+                        default="local", choices=[("Local", "local"), ("Hugging Face Space", "space")],
                         group="Advanced"),
-            ConfigField("space_batch_size", "ZeroGPU Batch Size", ConfigFieldType.INT,
-                        default=4, min=1, max=16, step=1, group="Advanced"),
+            ConfigField("space_batch_size", "Space Batch Size", ConfigFieldType.INT,
+                        default=1, min=1, max=MAX_SPACE_BATCH, step=1, group="Advanced"),
             ConfigField("cache_reference_codes", "Cache Reference Encoding", ConfigFieldType.BOOL,
                         default=True, group="Advanced"),
             ConfigField("gpu_workers", "Concurrent GPU Jobs", ConfigFieldType.INT,

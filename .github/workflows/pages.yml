@@ -7,7 +7,7 @@ on:
     types: [completed]
   push:
     branches: [main]
-    paths: ['docs/**', '.github/workflows/pages.yml']
+    paths: ['docs/**', 'scripts/release.py', '.github/workflows/pages.yml']
 
 permissions:
   contents: read
@@ -29,15 +29,13 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: main
-      - name: Verify the Windows download is public
-        run: |
-          download=$(grep -oE 'https://github\.com/asparks1987/KokoroHF/releases/download/[^"]+\.msi' docs/install.html | head -1)
-          test -n "$download"
-          curl --fail --silent --show-error --location --head "$download" > /dev/null
-          curl --fail --silent --show-error --location --head "$download.sha256" > /dev/null
+      - name: Prepare the site with the newest public installer
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/release.py pages docs _site
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
-          path: docs
+          path: _site
       - uses: actions/deploy-pages@v4
         id: deploy

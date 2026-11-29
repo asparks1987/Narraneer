@@ -263,11 +263,10 @@ class VoiceCloneDock(QDockWidget):
         if not transcript:
             QMessageBox.warning(self, "Error", "Enter or auto-transcribe a transcript first.")
             return
-        if name in self.store.list_references():
-            if QMessageBox.question(self, "Overwrite", f"Reference '{name}' exists. Overwrite?") != QMessageBox.StandardButton.Yes:
-                return
-
         try:
+            if name in self.store.list_references(require_access=True):
+                if QMessageBox.question(self, "Overwrite", f"Reference '{name}' exists. Overwrite?") != QMessageBox.StandardButton.Yes:
+                    return
             self.store.save_reference(name, wav_path, transcript)
             self.saveFinished.emit(True, name)
         except Exception as e:

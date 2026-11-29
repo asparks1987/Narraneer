@@ -1,11 +1,35 @@
 #requires -Version 7.2
-param([Parameter(Mandatory)][string] $Msi)
+param(
+    [Parameter(Mandatory)][string] $Msi,
+    [string] $ExpectedVersion
+)
 
 $ErrorActionPreference = 'Stop'
 $msiPath = (Resolve-Path -LiteralPath $Msi).Path
-$installed = Join-Path $env:LOCALAPPDATA 'Programs\KokoroHF'
-if (Test-Path -LiteralPath $installed) {
-    throw 'Use a fresh Windows account for MSI testing. KokoroHF is already installed here.'
+if ($ExpectedVersion) {
+    $database = (New-Object -ComObject WindowsInstaller.Installer).OpenDatabase($msiPath, 0)
+    $view = $database.OpenView('SELECT `Value` FROM `Property` WHERE `Property` = ''ProductVersion''')
+    try {
+        $view.Execute()
+        if ($view.Fetch().StringData(1) -ne $ExpectedVersion) { throw 'The MSI ProductVersion does not match the requested version.' }
+    } finally {
+        $view.Close()
+    }
+}
+$identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+$principal = [Security.Principal.WindowsPrincipal]::new($identity)
+if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+    throw 'Run the Program Files install and uninstall test from an elevated PowerShell session.'
+}
+$installed = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'KokoroHF'
+$shortcuts = @(
+    (Join-Path ([Environment]::GetFolderPath('CommonDesktopDirectory')) 'KokoroHF.lnk')
+    (Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'KokoroHF.lnk')
+)
+foreach ($path in @($installed) + $shortcuts) {
+    if (Test-Path -LiteralPath $path) {
+        throw "Use a clean Windows machine for MSI testing. This path already exists: $path"
+    }
 }
 $testDir = Join-Path ([IO.Path]::GetTempPath()) ("kokorohf-msi-test-" + [guid]::NewGuid().ToString('N'))
 $null = New-Item -ItemType Directory -Path $testDir
@@ -21,17 +45,36 @@ function Run-Msi([string] $Mode, [string] $Log) {
 
 Run-Msi '/i' (Join-Path $testDir 'install.log')
 try {
+    foreach ($shortcut in $shortcuts) {
+        if (-not (Test-Path -LiteralPath $shortcut -PathType Leaf)) {
+            throw "The MSI did not create the shortcut: $shortcut"
+        }
+    }
     $python = Join-Path $installed 'runtime\python.exe'
-    $entry = Join-Path $installed 'app\main.py'
-    & $python -E -s -B $entry --self-test
-    if ($LASTEXITCODE -ne 0) { throw 'The installed desktop failed its offline self-test.' }
+    $appRoot = Join-Path $installed 'app'
+    $entry = Join-Path $appRoot 'main.py'
+    if ($ExpectedVersion) {
+        $appVersion = & $python -E -s -B -c 'import sys; sys.path.insert(0, sys.argv[1]); from kokoro_hf import APP_VERSION; print(APP_VERSION)' $appRoot
+        if ($LASTEXITCODE -ne 0 -or $appVersion -ne $ExpectedVersion) {
+            throw "The installed app reports '$appVersion' instead of '$ExpectedVersion'."
+        }
+    }
+    $launcher = Join-Path $installed 'runtime\pythonw.exe'
+    $desktop = Start-Process -FilePath $launcher -ArgumentList @(
+        '-E', '-s', '-B', ('"' + $entry + '"'), '--self-test'
+    ) -WindowStyle Hidden -PassThru -Wait
+    if ($desktop.ExitCode -ne 0) {
+        throw "The installed desktop launcher failed its offline self-test (exit $($desktop.ExitCode))."
+    }
     if (Test-Path -LiteralPath (Join-Path $installed 'app\hf-renderer.json')) {
         throw 'The MSI included a renderer profile.'
     }
 } finally {
     Run-Msi '/x' (Join-Path $testDir 'uninstall.log')
 }
-if (Test-Path -LiteralPath (Join-Path $installed 'runtime\python.exe')) {
-    throw 'Uninstall left the packaged runtime in place.'
+foreach ($path in @($installed) + $shortcuts) {
+    if (Test-Path -LiteralPath $path) {
+        throw "Uninstall left this path in place: $path"
+    }
 }
-Write-Host "Silent install, offline app launch, and uninstall passed. Logs: $testDir"
+Write-Host "Program Files install, desktop and Start menu shortcuts, offline launch, and uninstall passed. Logs: $testDir"

@@ -2,7 +2,10 @@
 Claude/PLAN_ui_shell_redesign.md.
 
 `config_qt.json` holds `"workspaces": {name: {"state": b64, "geometry":
-b64}}` plus `"active_workspace"`. Two names have programmatic defaults:
+b64}}` plus `"active_workspace"`. Three names have programmatic defaults:
+
+- Arrangement: full-width timeline with the transport above it, and the
+  transcript and editing tabs below.
 
 - Advanced: the drawing's 2x2 grid (transcript | settings tabs over
   timeline | transport). Built by `QtTTSApp.arrange_docks_default()`.
@@ -25,7 +28,8 @@ from kokoro_hf.qt import settings as qt_settings
 
 ADVANCED = "Advanced"
 SIMPLE = "Simple"
-WORKSPACE_NAMES = (ADVANCED, SIMPLE)
+ARRANGEMENT = "Arrangement"
+WORKSPACE_NAMES = (ARRANGEMENT, ADVANCED, SIMPLE)
 
 
 class WorkspaceManager:
@@ -75,6 +79,7 @@ class WorkspaceManager:
         if save_outgoing:
             self.capture()
         self._settings["active_workspace"] = name
+        self._window.transport_dock.set_compact(name == ARRANGEMENT)
         entry = self.saved(name)
         restored = False
         if entry and entry.get("state"):
@@ -86,7 +91,7 @@ class WorkspaceManager:
             self.apply_default(name)
 
     def apply_default(self, name: str) -> None:
-        self._window.arrange_docks_default()
+        self._window.arrange_docks_default(arrangement=name == ARRANGEMENT)
         for attr in ("timeline_dock", "video_dock"):
             dock = getattr(self._window, attr, None)
             if dock is not None:

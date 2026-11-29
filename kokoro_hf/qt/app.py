@@ -71,7 +71,7 @@ from kokoro_hf.qt.speaker_mapping_dialog import (
     NARRATOR, NO_SPEAKER, SpeakerMappingDialog, resolve_mapping, speaker_rows,
 )
 from kokoro_hf.qt.signals import EngineSignalBridge, wire_engine
-from kokoro_hf.qt.workspace import ADVANCED, SIMPLE, WorkspaceManager
+from kokoro_hf.qt.workspace import SIMPLE, WORKSPACE_NAMES, WorkspaceManager
 
 CONFIG_FILE = "config_qt.json"
 PRESETS_DIR = "presets"
@@ -124,7 +124,7 @@ class QtTTSApp(SubprojectsMixin, QMainWindow):
     _recordingProgress = Signal(int, int)
     _recordingTranscribed = Signal(object)
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, *, startup_progress=None):
         super().__init__(parent)
         self.resize(1600, 1000)
 
@@ -223,6 +223,8 @@ class QtTTSApp(SubprojectsMixin, QMainWindow):
         # The transport dock's Dub / Original / Both choice (phase 5 D5):
         # runtime state, kept in the root project dir's `session.json`.
         self._monitor_mode = "dub"
+        if startup_progress:
+            startup_progress("Opening project…")
         self.document = self._load_initial_document()
 
         self.selection = SelectionModel()
@@ -269,6 +271,8 @@ class QtTTSApp(SubprojectsMixin, QMainWindow):
         # --- Engines: one resident backend per engine id in use ---
         # The storage dirs first (private, see runtime.prepare_storage), then
         # the default engine, or any installed one when it isn't.
+        if startup_progress:
+            startup_progress("Preparing speech engines…")
         runtime.prepare_storage()
         first = self._backend_for(self.default_engine_id)
         for engine_id in engine_registry.list_engines():
@@ -286,6 +290,8 @@ class QtTTSApp(SubprojectsMixin, QMainWindow):
 
         # Theme before any custom-painted widget exists, so their first
         # paint already reads the right palette.
+        if startup_progress:
+            startup_progress("Building the editor…")
         theme.apply(QApplication.instance(), self.settings.get("theme", theme.DEFAULT_THEME))
 
         # Transport (section 5) before the docks: the Timeline dock wires
@@ -960,7 +966,7 @@ class QtTTSApp(SubprojectsMixin, QMainWindow):
         self.theme_group = QActionGroup(self)
         self.theme_group.setExclusive(True)
         self.theme_actions: dict = {}
-        for theme_id, label in (("light", "Light"), ("dark", "Dark")):
+        for theme_id, label in (("light", "Light"), ("dark", "Dark"), ("studio", "Studio")):
             action = QAction(label, self)
             action.setCheckable(True)
             action.setChecked(self.settings.get("theme", theme.DEFAULT_THEME) == theme_id)
@@ -1018,7 +1024,7 @@ class QtTTSApp(SubprojectsMixin, QMainWindow):
         self.workspace_group = QActionGroup(self)
         self.workspace_group.setExclusive(True)
         self.workspace_actions: dict = {}
-        for name in (ADVANCED, SIMPLE):
+        for name in WORKSPACE_NAMES:
             action = QAction(name, self)
             action.setCheckable(True)
             action.triggered.connect(lambda checked=False, n=name: self.activate_workspace(n))
@@ -1077,22 +1083,20 @@ class QtTTSApp(SubprojectsMixin, QMainWindow):
 
         self.arrange_docks_default()
 
-    def arrange_docks_default(self) -> None:
-        """The drawing's 2x2 grid. Also what Workspace > Reset rebuilds.
-
-        Top row (transcript | settings tabs) in the Top dock area, bottom row
-        (timeline | transport) in the Left area next to the hidden central
-        widget. Two areas, one separator between the rows, both rows
-        resizable - the arrangement the maintainer settled on by dragging."""
+    def arrange_docks_default(self, *, arrangement: bool = False) -> None:
+        """Build the selected workspace's dock layout from scratch."""
         for dock in self._all_docks():
             self.removeDockWidget(dock)
 
         top = Qt.DockWidgetArea.TopDockWidgetArea
         bottom = Qt.DockWidgetArea.LeftDockWidgetArea
-        self.addDockWidget(top, self.transcript_dock)
-        self.addDockWidget(top, self.settings_dock)
+        editing = bottom if arrangement else top
+        self.addDockWidget(editing, self.transcript_dock)
+        self.addDockWidget(editing, self.settings_dock)
+        if arrangement:
+            self.splitDockWidget(self.transcript_dock, self.settings_dock, Qt.Orientation.Horizontal)
         for dock in (self.fx_dock, self.lexicon_dock):
-            self.addDockWidget(top, dock)
+            self.addDockWidget(editing, dock)
             self.tabifyDockWidget(self.settings_dock, dock)
         self._follow_active_for_voices()
         self._sync_mixing_dock()
@@ -1102,24 +1106,35 @@ class QtTTSApp(SubprojectsMixin, QMainWindow):
                 self._place_voices_dock(voices_dock)
         # The reference video (TB16) is the last tab of the right-hand group;
         # Load Video raises it.
-        self.addDockWidget(top, self.video_dock)
+        self.addDockWidget(editing, self.video_dock)
         self.tabifyDockWidget(self.settings_dock, self.video_dock)
-        self.addDockWidget(bottom, self.timeline_dock)
-        self.addDockWidget(bottom, self.transport_dock)
-        self.splitDockWidget(self.timeline_dock, self.transport_dock, Qt.Orientation.Horizontal)
+        if arrangement:
+            self.addDockWidget(top, self.transport_dock)
+            self.splitDockWidget(self.transport_dock, self.timeline_dock, Qt.Orientation.Vertical)
+        else:
+            self.addDockWidget(bottom, self.timeline_dock)
+            self.addDockWidget(bottom, self.transport_dock)
+            self.splitDockWidget(self.timeline_dock, self.transport_dock, Qt.Orientation.Horizontal)
 
         for dock in self._all_docks():
             dock.setFloating(False)
             dock.setVisible(True)
         self.settings_dock.raise_()
-        self.apply_default_proportions()
+        self.apply_default_proportions(arrangement=arrangement)
 
-    def apply_default_proportions(self) -> None:
-        """Left column ~65% of the width, top row ~65% of the height.
-        `resizeDocks` only sticks once the dock layout is active, so this
-        runs again from the first `showEvent`."""
+    def apply_default_proportions(self, *, arrangement: bool = False) -> None:
+        """Size the docks once the layout is active, including on first show."""
         width = max(self.width(), 800)
         height = max(self.height(), 600)
+        if arrangement:
+            transport_h = self.transport_dock.minimumSizeHint().height()
+            editing_h = int(height * 0.38)
+            self.resizeDocks([self.transcript_dock, self.settings_dock],
+                             [int(width * 0.60), int(width * 0.40)], Qt.Orientation.Horizontal)
+            self.resizeDocks([self.transport_dock, self.timeline_dock, self.transcript_dock],
+                             [transport_h, height - editing_h - transport_h, editing_h],
+                             Qt.Orientation.Vertical)
+            return
         left_w, right_w = int(width * 0.65), int(width * 0.35)
         top_h, bottom_h = int(height * 0.65), int(height * 0.35)
         self.resizeDocks([self.transcript_dock, self.settings_dock], [left_w, right_w], Qt.Orientation.Horizontal)
@@ -1416,7 +1431,7 @@ class QtTTSApp(SubprojectsMixin, QMainWindow):
             "trim_silence": gen_state["trim_silence"],
             "lexicon": self.settings.get("lexicon", {}),
         }
-        if engine.get("render_location") == "zerogpu" and self.project_dir:
+        if engine.get("render_location") == "space" and self.project_dir:
             config["project_dir"] = self.project_dir
         if self.settings_dock.apply_fx_enabled():
             config.update(self.fx_dock.project_fx_state())
@@ -1874,8 +1889,7 @@ class QtTTSApp(SubprojectsMixin, QMainWindow):
         dialog = HuggingFaceSetupDialog(self)
         dialog.exec()
         if dialog.connected:
-            self.set_engine_setting("audio8", "render_location", "zerogpu")
-            self.set_engine_setting("audio8", "space_batch_size", 16)
+            self.set_engine_setting("audio8", "render_location", "space")
             self.set_status("Your private Audio8 renderer is connected.", "success")
         elif dialog.disconnected:
             self.set_engine_setting("audio8", "render_location", "local")

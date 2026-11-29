@@ -5,80 +5,103 @@ on:
     paths:
       - 'build-msi.ps1'
       - 'packaging/windows/**'
+      - 'kokoro_hf/__init__.py'
+      - 'scripts/release.py'
       - 'scripts/test-msi.ps1'
       - '.github/workflows/windows-installer.yml'
   push:
-    tags: ['v[0-9]*.*.*']
+    tags: ['v*']
   workflow_dispatch:
     inputs:
       version:
         description: MSI version for a build that is only saved as a workflow artifact
-        default: '4.0.2'
+        default: '0.0.0'
         type: string
 
 permissions:
   contents: read
 
 jobs:
-  build:
-    runs-on: windows-2025
-    timeout-minutes: 35
+  prepare:
+    if: ${{ github.event_name != 'push' || (github.repository == 'asparks1987/KokoroHF' && !github.event.deleted) }}
+    runs-on: ubuntu-latest
+    outputs:
+      commit: ${{ steps.release.outputs.commit }}
+      version: ${{ steps.release.outputs.version }}
+      build: ${{ steps.release.outputs.build }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Validate the version and commit
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUESTED_VERSION: ${{ inputs.version }}
+        run: python3 scripts/release.py prepare
+
+  build:
+    needs: prepare
+    if: ${{ needs.prepare.outputs.build == 'true' }}
+    runs-on: windows-2025
+    timeout-minutes: 35
+    outputs:
+      artifact: ${{ steps.artifact.outputs.name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.commit }}
+          persist-credentials: false
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '8.0.x'
       - name: Build bundled MSI
         shell: pwsh
         env:
-          REQUESTED_VERSION: ${{ inputs.version }}
-        run: |
-          $version = if ($env:GITHUB_REF_TYPE -eq 'tag') {
-            $env:GITHUB_REF_NAME.TrimStart('v')
-          } elseif ($env:REQUESTED_VERSION) {
-            $env:REQUESTED_VERSION
-          } else {
-            '4.0.2'
-          }
-          ./build-msi.ps1 -Version $version
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+        run: ./build-msi.ps1 -Version $env:RELEASE_VERSION
       - name: Install and test the packaged application
         shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           $msi = Get-ChildItem dist/installer -Filter '*.msi' -File
           if (@($msi).Count -ne 1) { throw 'Expected one installer.' }
-          ./scripts/test-msi.ps1 -Msi $msi.FullName
+          ./scripts/test-msi.ps1 -Msi $msi.FullName -ExpectedVersion $env:RELEASE_VERSION
+      - name: Name this attempt's installer artifact
+        id: artifact
+        shell: pwsh
+        run: '"name=kokorohf-windows-installer-$env:GITHUB_RUN_ATTEMPT" >> $env:GITHUB_OUTPUT'
       - uses: actions/upload-artifact@v4
         with:
-          name: kokorohf-windows-installer
+          name: ${{ steps.artifact.outputs.name }}
           path: |
             dist/installer/*.msi
             dist/installer/*.sha256
           if-no-files-found: error
 
   prerelease:
-    if: ${{ github.ref_type == 'tag' && github.repository == 'asparks1987/KokoroHF' }}
-    needs: build
+    if: ${{ github.event_name == 'push' && github.ref_type == 'tag' && github.repository == 'asparks1987/KokoroHF' }}
+    needs: [prepare, build]
     runs-on: ubuntu-latest
+    concurrency:
+      group: kokorohf-publish
+      cancel-in-progress: false
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.commit }}
+          fetch-depth: 0
+          persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          name: kokorohf-windows-installer
+          name: ${{ needs.build.outputs.artifact }}
           path: installer
       - name: Publish the tested beta assets
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          (cd installer && sha256sum --check -- *.sha256)
-          name="KokoroHF-${GITHUB_REF_NAME#v}-win-x64.msi"
-          assets=$(gh release view "$GITHUB_REF_NAME" --json isDraft,assets \
-            --jq 'select(.isDraft == false) | .assets[].name' 2>/dev/null || true)
-          if grep -Fxq "$name" <<< "$assets" && grep -Fxq "$name.sha256" <<< "$assets"; then
-            echo "The tested release assets are already published."
-            exit 0
-          fi
-          gh release create "$GITHUB_REF_NAME" installer/*.msi installer/*.sha256 \
-            --verify-tag --prerelease --title "KokoroHF ${GITHUB_REF_NAME#v} Windows beta" \
-            --notes "Unsigned Windows 11 x64 installer. Verify the attached SHA-256 checksum before installing. The desktop is bundled and optional private ZeroGPU setup runs after installation."
+          RELEASE_COMMIT: ${{ needs.prepare.outputs.commit }}
+        run: python3 scripts/release.py publish "$GITHUB_REF_NAME" "$RELEASE_COMMIT" installer

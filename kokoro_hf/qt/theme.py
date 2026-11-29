@@ -1,12 +1,10 @@
-"""Light/dark palettes for the Qt shell (UI10 of
-Claude/PLAN_ui_shell_redesign.md).
+"""Light, Dark, and Studio palettes for the Qt shell.
 
-One `Palette` dataclass of named color tokens, two instances (`LIGHT`,
-`DARK`). Custom-painted widgets (the transcript gutter, the timeline lanes
+Custom-painted widgets (the transcript gutter, the timeline lanes
 and ruler, the playhead) read `current()` at paint time instead of holding
 hard-coded hex constants, so a theme switch only needs a repaint.
 
-`apply(qapp, name)` sets the `QApplication` style (Fusion, for both themes,
+`apply(qapp, name)` sets the `QApplication` style (Fusion for all themes,
 since the native Windows style ignores most palette roles), a `QPalette`
 built from the tokens, the application font (`FONT_FAMILIES`,
 `FONT_POINT_SIZE`) and the stylesheet `stylesheet(pal)` renders from the
@@ -26,7 +24,7 @@ this module for its token values doesn't need a QApplication.
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 # Chevrons for combo/spin boxes and the checkbox tick, one file per theme
 # where the stroke color differs. QSS takes `image: url(<file>)` only, so
@@ -153,7 +151,29 @@ DARK = Palette(
     hover="#383b41",
 )
 
-_PALETTES = {"light": LIGHT, "dark": DARK}
+STUDIO = replace(
+    DARK,
+    name="studio",
+    window="#23282c",
+    panel="#2d353a",
+    panel_alt="#374249",
+    text="#e9eff2",
+    text_muted="#a7b6be",
+    gutter_bg="#252d32",
+    gutter_text="#a7b6be",
+    lane_bg="#283237",
+    lane_alt_bg="#242d32",
+    lane_border="#424e55",
+    ruler_bg="#354148",
+    ruler_text="#c4d1d8",
+    playhead="#ffbd77",
+    accent="#147c70",
+    accent_hover="#176e65",
+    border="#48555d",
+    hover="#435058",
+)
+
+_PALETTES = {"light": LIGHT, "dark": DARK, "studio": STUDIO}
 _active: Palette = LIGHT
 
 
@@ -192,8 +212,9 @@ def stylesheet(pal: Palette) -> str:
     def asset(name: str) -> str:
         return os.path.join(ASSETS_DIR, name).replace("\\", "/")
 
-    down = asset(f"chevron_down_{pal.name}.svg")
-    up = asset(f"chevron_up_{pal.name}.svg")
+    icon_variant = "light" if pal.name == "light" else "dark"
+    down = asset(f"chevron_down_{icon_variant}.svg")
+    up = asset(f"chevron_up_{icon_variant}.svg")
     check = asset("check.svg")
     return f"""
 QToolTip {{

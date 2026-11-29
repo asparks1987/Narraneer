@@ -46,4 +46,4 @@ with gr.Blocks(title="KokoroHF render", delete_cache=(60, 1800), analytics_enabl
         gr.Button("Render").click(render, [clip_text, voice, speed], [output, words], api_name="render")
     add_audio8_endpoints()
 
-demo.queue().launch(max_file_size=MAX_UPLOAD)
+demo.queue().launch(max_file_size=MAX_UPLOAD, share=False, show_error=False)

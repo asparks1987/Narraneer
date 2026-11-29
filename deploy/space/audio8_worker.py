@@ -1,0 +1,233 @@
+"""Audio8 endpoints for the private Gradio dedicated GPU renderer."""
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
+import textwrap
+from time import perf_counter
+from zipfile import ZipFile
+
+import platform
+from tempfile import TemporaryDirectory
+import gradio as gr
+import soundfile as sf
+import torch
+from gradio.processing_utils import save_file_to_cache
+from transformers import AutoModel, AutoProcessor
+
+
+MODEL = "Audio8/Audio8-TTS-Preview-0.6b"
+REVISION = "20e519d6e2c485ea1544f95f1fcaa6de6712bfc2"
+RATE = 44100
+MAX_UPLOAD = 32 * 1024 * 1024
+PROTOCOL = 3
+# Increment when publishing changes to the bundled runtime files.
+DEPLOYMENT_REVISION = 1
+RUNTIME_FILES = ("app.py", "audio8_worker.py", "requirements.txt", "packages.txt")
+
+
+def _deployment_fingerprint():
+    root = Path(__file__).resolve().parent
+    files = [(root / name).read_bytes().replace(b"\r\n", b"\n") for name in RUNTIME_FILES]
+    return sha256(b"\0".join(files)).hexdigest()
+
+
+def _sampling(settings):
+    if not isinstance(settings, dict):
+        raise gr.Error("Audio8 requires generation settings.")
+    limits = {
+        "max_new_tokens": (int, 1, 2048),
+        "temperature": (float, 0.1, 2.0),
+        "top_p": (float, 0.0, 1.0),
+        "top_k": (int, 1, 200),
+    }
+    for key, (kind, minimum, maximum) in limits.items():
+        value = settings.get(key)
+        numeric = type(value) is int or (kind is float and type(value) is float)
+        if not numeric or not minimum <= value <= maximum or (key == "top_p" and value == 0):
+            raise gr.Error(f"Unsupported Audio8 setting: {key}.")
+    return {key: settings[key] for key in limits}
+
+
+def add_audio8_endpoints():
+    try:
+        max_batch = int(os.environ.get("KOKOROHF_MAX_BATCH", "16"))
+    except ValueError:
+        raise ValueError("KOKOROHF_MAX_BATCH must be an integer from 1 to 128.") from None
+    if not 1 <= max_batch <= 128:
+        raise ValueError("KOKOROHF_MAX_BATCH must be an integer from 1 to 128.")
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    name = torch.cuda.get_device_name() if device == "cuda" else "CPU"
+    print(f"Python {platform.python_version()}, PyTorch {torch.__version__}, CUDA available: "
+          f"{torch.cuda.is_available()}, device: {name}", flush=True)
+    if device == "cuda":
+        free, total = torch.cuda.mem_get_info()
+        print(f"GPU memory free/total: {free // 2**20}/{total // 2**20} MiB", flush=True)
+    else:
+        print("WARNING: CUDA unavailable. Audio8 will run on CPU.", flush=True)
+    # FP32 also supports pre-Ampere cards and the codec's CPU path.
+    dtype = torch.float32
+    print("Loading Audio8 model, processor and codec...", flush=True)
+    processor = AutoProcessor.from_pretrained(MODEL, revision=REVISION, trust_remote_code=True)
+    model = AutoModel.from_pretrained(
+        MODEL, revision=REVISION, trust_remote_code=True, torch_dtype=dtype,
+    ).to(device).eval()
+    model.load_codec(device=device, dtype=dtype)
+    print("Audio8 ready.", flush=True)
+
+    with gr.Tab("Audio8 voice cloning"):
+        gr.Markdown("Voice-clone rendering for KokoroHF. Use the API from the desktop editor.")
+        reference = gr.File(label="Reference WAV", file_types=[".wav"], visible=False)
+        transcript = gr.Textbox(label="Reference transcript", visible=False)
+        texts = gr.JSON(label="Ordered segment texts", visible=False)
+        settings = gr.JSON(label="Sampling settings", visible=False)
+        codes_state = gr.State(time_to_live=1800)
+        reference_id = gr.Textbox(label="Prepared reference ID", visible=False)
+        info = gr.JSON(visible=False)
+        files = gr.File(visible=False)
+        prepared = gr.Button("Prepare reference", visible=False)
+        render = gr.Button("Render segments", visible=False)
+        health = gr.Button("Audio8 status", visible=False)
+        health_info = gr.Textbox(visible=False)
+
+    @torch.inference_mode()
+    def encode(audio_values, audio_lengths):
+        start = perf_counter()
+        codes, lengths = model.encode_audio(audio_values.to(device), audio_lengths.to(device))
+        return codes[0, :, :int(lengths[0])].cpu().numpy(), perf_counter() - start
+
+    def prepare_reference(path, text, state):
+        if not path or not text or not text.strip() or len(text) > 16384:
+            raise gr.Error("Audio8 needs a reference WAV and its transcript.")
+        wav_path = Path(path)
+        if wav_path.stat().st_size > MAX_UPLOAD:
+            raise gr.Error("The Audio8 reference WAV exceeds 32 MiB.")
+        key = sha256(wav_path.read_bytes() + text.encode()).hexdigest()
+        references = dict(state or {})
+        if key in references:
+            return references, {"protocol": PROTOCOL, "reference_id": key, "gpu_seconds": 0.0}
+        try:
+            # The processor uses the same downmix and resampling as desktop Audio8.
+            inputs = processor(text="Reference preparation.", reference_audio=path,
+                               reference_text=text, return_tensors="pt")
+        except (ValueError, OSError, RuntimeError) as exc:
+            raise gr.Error("Audio8 could not read that reference WAV.") from exc
+        frames = (inputs.reference_audio_values.shape[-1] + model.config.codec_frame_size - 1)
+        frames //= model.config.codec_frame_size
+        if frames + inputs.prefix_input_ids.shape[-1] + inputs.suffix_input_ids.shape[-1] >= model.config.max_seq_len:
+            raise gr.Error("The Audio8 reference and transcript are too long for the model context.")
+        codes, seconds = encode(inputs.reference_audio_values, inputs.reference_audio_lengths)
+        if len(references) >= 8:
+            references.pop(next(iter(references)))
+        references[key] = (codes, text)
+        return references, {"protocol": PROTOCOL, "reference_id": key, "gpu_seconds": seconds}
+
+    @torch.inference_mode()
+    def infer(inputs, options):
+        start = perf_counter()
+        generated = model.generate(**inputs.to(device), **options, return_dict_in_generate=True)
+        waveforms, lengths = model.decode_audio(generated.codes)
+        waveforms = waveforms.cpu().numpy()
+        seconds = perf_counter() - start
+        return waveforms, lengths.tolist(), generated.finished.tolist(), seconds, name
+
+    def render_batch(pieces, settings_value, key, state, *, scratch=None):
+        if state is None or key not in state:
+            raise gr.Error("AUDIO8_REFERENCE_EXPIRED: prepare the Audio8 reference again.")
+        if (not isinstance(pieces, list) or not 1 <= len(pieces) <= max_batch
+                or any(not isinstance(piece, str) or not piece.strip() or len(piece) > 8192 for piece in pieces)):
+            raise gr.Error(f"Audio8 needs between 1 and {max_batch} nonempty text segments.")
+        options = _sampling(settings_value)
+        codes, text = state[key]
+        inputs = processor(text=pieces, reference_codes=[codes] * len(pieces),
+                           reference_text=text, return_tensors="pt")
+        width = int((inputs.prefix_attention_mask.sum(1) + inputs.suffix_attention_mask.sum(1)).max())
+        if width + codes.shape[-1] >= model.config.max_seq_len:
+            raise gr.Error("Audio8 input exceeds the model context. Use shorter text segments or a shorter reference.")
+        try:
+            waveforms, lengths, finished, seconds, gpu = infer(inputs, options)
+        except torch.cuda.OutOfMemoryError:
+            raise gr.Error("Audio8 GPU ran out of memory. Lower Space Batch Size and retry.") from None
+
+        items = []
+        wav_index = 0
+        with TemporaryDirectory(prefix="audio8-batch-") as directory:
+            archive = Path(directory) / "audio8.zip"
+            with ZipFile(archive, "w") as bundle:
+                for waveform, length, complete in zip(waveforms, lengths, finished):
+                    if not complete or length == 0:
+                        items.append({"error": "token_limit" if not complete else "empty_audio"})
+                        continue
+                    wav = Path(directory) / f"{wav_index}.wav"
+                    sf.write(wav, waveform[:length], RATE, subtype="FLOAT")
+                    bundle.write(wav, wav.name)
+                    wav.unlink()
+                    items.append({"wav_index": wav_index, "samples": length})
+                    wav_index += 1
+            path = save_file_to_cache(str(archive), scratch or files.GRADIO_CACHE) if wav_index else None
+        return path, {"protocol": PROTOCOL, "model_revision": REVISION,
+                      "gpu": gpu, "gpu_seconds": seconds, "items": items}
+
+    def render_chapter(path, transcript_text, chapter, tokens, temperature, top_p, top_k,
+                       progress=gr.Progress()):
+        pieces = [piece for paragraph in (chapter or "").splitlines()
+                  for piece in textwrap.wrap(paragraph, width=350)]
+        if not pieces:
+            raise gr.Error("Audio8 needs chapter text.")
+        options = dict(max_new_tokens=int(tokens), temperature=temperature, top_p=top_p, top_k=int(top_k))
+        references, prepared_info = prepare_reference(path, transcript_text, None)
+        key = prepared_info["reference_id"]
+        with TemporaryDirectory(prefix="audio8-chapter-") as directory:
+            root = Path(directory)
+            final = root / "chapter.wav"
+            with sf.SoundFile(final, "w", RATE, 1, subtype="FLOAT", format="RF64") as output:
+                for index, piece in enumerate(pieces, 1):
+                    progress((index - 1, len(pieces)), desc=f"Rendering chunk {index} of {len(pieces)}")
+                    for attempt in range(2):
+                        try:
+                            archive, metadata = render_batch([piece], options, key, references, scratch=root)
+                            item = metadata["items"][0]
+                            if "error" in item:
+                                raise gr.Error(f"Audio8 returned {item['error']}. Try shorter text or more tokens.")
+                            with ZipFile(archive) as bundle:
+                                bundle.extract("0.wav", root)
+                            Path(archive).unlink()
+                            break
+                        except (gr.Error, RuntimeError) as error:
+                            if attempt:
+                                detail = str(error) if isinstance(error, gr.Error) else "Audio8 inference failed."
+                                raise gr.Error(f"Chunk {index} of {len(pieces)} failed. {detail}") from None
+                    chunk = root / "0.wav"
+                    with sf.SoundFile(chunk) as audio:
+                        for block in audio.blocks(blocksize=65536, dtype="float32"):
+                            output.write(block)
+                    chunk.unlink()
+            progress(1, desc="Chapter ready")
+            return save_file_to_cache(str(final), chapter_file.GRADIO_CACHE)
+
+    with gr.Tab("Audio8 audiobook"):
+        chapter_ref = gr.File(label="Reference WAV", file_types=[".wav"])
+        chapter_transcript = gr.Textbox(label="Reference transcript")
+        chapter_text = gr.Textbox(label="Chapter text", lines=10)
+        max_tokens = gr.Slider(1, 2048, value=1024, step=1, label="Max New Tokens")
+        temperature = gr.Slider(0.1, 2.0, value=0.8, label="Temperature")
+        top_p = gr.Slider(0.01, 1.0, value=0.95, label="Top P")
+        top_k = gr.Slider(1, 200, value=50, step=1, label="Top K")
+        chapter_file = gr.File(label="Download chapter WAV")
+        gr.Button("Render chapter").click(
+            render_chapter, [chapter_ref, chapter_transcript, chapter_text, max_tokens, temperature, top_p, top_k],
+            chapter_file, api_name="audio8_chapter", concurrency_id="audio8", concurrency_limit=1,
+        )
+
+    deployment = _deployment_fingerprint()
+
+    def status():
+        return json.dumps({"protocol": PROTOCOL, "model_revision": REVISION,
+                           "deployment": deployment,
+                           "sample_rate": RATE, "max_batch": max_batch})
+
+    prepared.click(prepare_reference, [reference, transcript, codes_state], [codes_state, info],
+                   api_name="audio8_reference", concurrency_id="audio8", concurrency_limit=1)
+    render.click(render_batch, [texts, settings, reference_id, codes_state], [files, info],
+                 api_name="audio8_render", concurrency_id="audio8", concurrency_limit=1)
+    health.click(status, None, health_info, api_name="audio8_status", queue=False)

@@ -23,12 +23,13 @@
       <p>Windows 11 x64 beta. The installer bundles Python, eSpeak NG, and the desktop dependencies.</p>
     </div>
     <p>
-      <a class="btn btn-primary" href="https://github.com/asparks1987/KokoroHF/releases/download/v4.0.2/KokoroHF-4.0.2-win-x64.msi">Download KokoroHF 4.0.2</a>
-      <a class="btn btn-ghost" href="https://github.com/asparks1987/KokoroHF/releases/tag/v4.0.2">Release and checksum</a>
+      <a class="btn btn-primary" data-release-link="installer" href="https://github.com/asparks1987/KokoroHF/releases">Download KokoroHF</a>
+      <a class="btn btn-ghost" data-release-link="checksum" href="https://github.com/asparks1987/KokoroHF/releases">SHA-256 checksum</a>
+      <a class="btn btn-ghost" data-release-link="notes" href="https://github.com/asparks1987/KokoroHF/releases">Release notes</a>
     </p>
     <p>This beta is unsigned. Windows may display an unknown publisher notice. Compare the
       <code>Hash</code> from the PowerShell command below with the checksum on the same release before installing.</p>
-    <div class="code-block"><pre>Get-FileHash "$env:USERPROFILE\Downloads\KokoroHF-4.0.2-win-x64.msi" -Algorithm SHA256</pre></div>
+    <div class="code-block"><pre>Get-FileHash "C:\path\to\your-installer.msi" -Algorithm SHA256</pre></div>
     <p>Run the MSI and select <strong>Finish</strong> to open KokoroHF setup.
       The desktop files install offline. Internet access is needed for cloud setup and first-time model downloads.
       For macOS, Linux, or local CUDA, use the <a class="link" href="index.html#install">source install</a>.</p>
@@ -37,19 +38,19 @@
     <h2>Set up a private Hugging Face renderer</h2>
     <ol>
       <li>Sign in to Hugging Face and create an <a href="https://huggingface.co/settings/tokens">access token</a>
-        that can read and write Spaces in your personal account. Its permissions must cover creating a new Space.</li>
-      <li>Paste it into the KokoroHF setup dialog and choose <strong>Set up Space</strong>.
-        The default name is <code>kokorohf-render</code>. If the name is already in use by another app,
-        enter a different name.</li>
+        that can access your private renderer. Creating a Space and uploading the worker require write access.</li>
+      <li>Paste it into the KokoroHF setup dialog. Enter the name of an existing private KokoroHF renderer
+        to reconnect, or pick <strong>ZeroGPU</strong> for a new Space and choose <strong>Set up Space</strong>.
+        The default name is <code>kokorohf-render</code>.</li>
       <li>Wait for the build and health check to finish. You can select <strong>Continue locally</strong>
         and return to <strong>Options → Hugging Face Space</strong> later. <strong>Disconnect</strong>
         removes the token from Windows Credential Manager.</li>
     </ol>
-    <p>Hugging Face controls
-      <a href="https://huggingface.co/docs/hub/spaces-zerogpu">eligibility, queues, and daily GPU quotas</a>.
-      If eligible, your account hosts the private Gradio Space. The app uploads the worker code during setup.
-      When you render, it sends the selected text, voice reference, and reference transcript to that Space.
-      Editing, saving projects, and assembling the export happen on your PC.</p>
+    <p><a href="https://huggingface.co/docs/hub/spaces-zerogpu">ZeroGPU hosting eligibility</a>
+      depends on your Hugging Face account and its available Space slots. For dedicated hardware, choose
+      <strong>Dedicated GPU (select in browser)</strong>, select your tier in your Space settings,
+      and retry setup. The desktop sends the selected text, reference WAV,
+      and transcript to your private Space. Editing and assembling the export happen on your PC.</p>
   </section>
   <section id="audiobook">
     <h2>Turn an EPUB into an audiobook</h2>
@@ -62,9 +63,8 @@
         then choose <strong>Generate</strong> to render the chapter.</li>
       <li>Save the <code>.tbaw</code> project and choose <strong>File → Export</strong> for a playable file.</li>
     </ol>
-    <p>If you reach the ZeroGPU quota, save the project and generate again after the quota resets.
-      KokoroHF reuses completed segments. For local rendering, choose
-      <strong>Options → Settings → Performance → Audio8 → Render Location → Local</strong>.</p>
+    <p>If a render is interrupted, generate again to reuse completed segments.
+      You can select Local in the Audio8 Render Location settings.</p>
   </section>
   <section>
     <h2>Troubleshooting</h2>

@@ -31,6 +31,17 @@ def _safe(name) -> str:
     return os.path.basename(name or "")
 
 
+def _voice_files(directory: str, *, require_access: bool = False) -> list:
+    try:
+        return os.listdir(directory)
+    except (FileNotFoundError, NotADirectoryError):
+        return []
+    except PermissionError:
+        if require_access:
+            raise
+        return []
+
+
 class EmbeddingStore:
     """One file per voice. `global_dir` is a zero-argument callable, read at
     call time, so a test's patch of `runtime.CUSTOM_VOICES_DIR` reaches it."""
@@ -67,9 +78,7 @@ class EmbeddingStore:
         """Voice names, the project's first, each once."""
         names = []
         for directory in self.search_dirs(project_dir):
-            if not os.path.isdir(directory):
-                continue
-            for f in sorted(os.listdir(directory)):
+            for f in sorted(_voice_files(directory)):
                 if f.endswith(self.extension):
                     name = f[: -len(self.extension)]
                     if name not in names:
@@ -166,15 +175,13 @@ class ReferenceStore:
             f.write(transcript.strip())
         return os.path.abspath(out_wav)
 
-    def list_references(self, project_dir: Optional[str] = None) -> list:
+    def list_references(self, project_dir: Optional[str] = None, *, require_access: bool = False) -> list:
         """Sorted names of every wav+txt pair in the project dir or the
         global store (a lone `.wav` or `.txt` is an interrupted save, not a
         usable reference)."""
         names = set()
         for directory in self.search_dirs(project_dir):
-            if not os.path.isdir(directory):
-                continue
-            for f in os.listdir(directory):
+            for f in _voice_files(directory, require_access=require_access):
                 if not f.endswith(".wav"):
                     continue
                 name = f[:-4]
