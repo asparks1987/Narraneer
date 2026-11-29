@@ -1,4 +1,4 @@
-"""Authenticated, per-render Audio8 sessions on the KokoroHF dedicated GPU Space."""
+"""Authenticated, per-render Audio8 sessions on the Narraneer dedicated GPU Space."""
 from __future__ import annotations
 
 import json
@@ -23,8 +23,11 @@ from kokoro_hf.engines import hf_credentials, hf_setup
 
 MODEL_REVISION = "20e519d6e2c485ea1544f95f1fcaa6de6712bfc2"
 SAMPLE_RATE = 44100
+MAX_REFERENCE_SECONDS = 30
 PROTOCOL = 3
-MAX_SPACE_BATCH = 128
+MAX_SPACE_BATCH = 512
+RETRY_DELAYS = (1, 2, 4)
+TRANSIENT_HTTP_STATUS = (408, 502, 503, 504)
 
 
 class Audio8SpaceError(RuntimeError):
@@ -60,8 +63,14 @@ def checked_space(get, repo=None):
     except httpx.HTTPStatusError as error:
         if not default_repo or error.response.status_code != 404:
             raise
-        repo = f"{owner}/{hf_setup.LEGACY_SPACE_NAME}"
-        info = get(f"{hub}/spaces/{repo}")
+        repo = f"{owner}/{hf_setup.PREVIOUS_SPACE_NAME}"
+        try:
+            info = get(f"{hub}/spaces/{repo}")
+        except httpx.HTTPStatusError as legacy_error:
+            if legacy_error.response.status_code != 404:
+                raise
+            repo = f"{owner}/{hf_setup.LEGACY_SPACE_NAME}"
+            info = get(f"{hub}/spaces/{repo}")
     runtime = info.get("runtime") or get(f"{hub}/spaces/{repo}/runtime")
     hardware = runtime.get("hardware", {})
     if info.get("private") is not True or info.get("sdk") != "gradio" or not hardware.get("current"):
@@ -77,6 +86,14 @@ def checked_space(get, repo=None):
     if host.scheme != "https" or not (host.hostname or "").endswith(".hf.space"):
         raise Audio8SpaceError(f"Hugging Face returned an invalid app hostname for {repo}.")
     return repo, url
+
+
+def _temporary_connection_error(exc):
+    return (
+        isinstance(exc, (httpx.TransportError, ConnectionError, TimeoutError))
+        or (isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code in TRANSIENT_HTTP_STATUS)
+        or (isinstance(exc, ValueError) and str(exc) == "Server stopped.")
+    )
 
 
 def _job_error(exc):
@@ -141,11 +158,43 @@ class Audio8SpaceRun:
         if self.cancel.is_set():
             raise Audio8SpaceError("Audio8 Space render cancelled.")
 
+    def _retry_connection(self, action):
+        for attempt in range(len(RETRY_DELAYS) + 1):
+            self._check_cancel()
+            try:
+                result = action()
+            except Exception as exc:
+                self._check_cancel()
+                if not _temporary_connection_error(exc):
+                    raise
+                if attempt == len(RETRY_DELAYS):
+                    raise Audio8SpaceError(
+                        "Could not reach the Audio8 Space after several attempts. Check the connection and try again."
+                    ) from exc
+                if self.on_status:
+                    self.on_status(
+                        f"Reconnecting to Hugging Face (retry {attempt + 1} of {len(RETRY_DELAYS)})…", False,
+                    )
+                self.cancel.wait(RETRY_DELAYS[attempt])
+            else:
+                if attempt and self.on_status:
+                    self.on_status("Connected to Hugging Face. Continuing Audio8 render…", False)
+                return result
+
     def render(self, texts, voice, transcript, options):
         """Yield a clip's results in its original order, even across batches."""
         self._check_cancel()
         if not voice or not Path(voice).is_file() or not transcript.strip():
             raise Audio8SpaceError("Audio8 needs a saved reference WAV and its transcript.")
+        try:
+            reference = sf.info(voice)
+        except (OSError, RuntimeError, ValueError):
+            raise Audio8SpaceError("Audio8 could not read the saved voice reference WAV.") from None
+        if reference.frames > reference.samplerate * MAX_REFERENCE_SECONDS:
+            raise Audio8SpaceError(
+                f"The Audio8 voice reference is {reference.duration:.1f} seconds. "
+                f"Use a recording of {MAX_REFERENCE_SECONDS} seconds or less with a matching transcript."
+            )
         group = (voice_fingerprint(voice), transcript, tuple(sorted(options.items())))
         requests = [_Request(text, voice, transcript, dict(options), group, Future()) for text in texts]
         if not requests:
@@ -213,59 +262,37 @@ class Audio8SpaceRun:
             raise Audio8SpaceError("Open Options > Hugging Face Space to connect your account.")
         headers = {"Authorization": f"Bearer {token}"}
 
-        def retry(action):
-            for attempt in range(5):
-                self._check_cancel()
-                try:
-                    return action()
-                except httpx.TransportError:
-                    if attempt == 4:
-                        raise
-                    self.cancel.wait(0.75)
-
         def get(address):
-            response = retry(lambda: httpx.get(address, headers=headers, timeout=12))
-            response.raise_for_status()
-            return response.json()
+            def request():
+                response = httpx.get(address, headers=headers, timeout=12)
+                response.raise_for_status()
+                return response.json()
+
+            return self._retry_connection(request)
 
         repo, url = checked_space(get, self._repo or hf_setup.selected_repo())
-        def report(message):
-            if self.on_status:
-                self.on_status(message, False)
 
-        fingerprint = hf_setup.sync_renderer(repo, token, self.cancel, report)
-        deadline = monotonic() + 900
-        waiting = False
-        while True:
-            health = retry(lambda: httpx.post(f"{url.rstrip('/')}/gradio_api/run/audio8_status",
-                                              headers=headers, json={"data": []}, timeout=12))
+        def check_health():
+            response = httpx.post(f"{url.rstrip('/')}/gradio_api/run/audio8_status",
+                                  headers=headers, json={"data": []}, timeout=12)
+            if response.status_code in TRANSIENT_HTTP_STATUS:
+                response.raise_for_status()
+            return response
+
+        health = self._retry_connection(check_health)
+        if health.status_code == 404:
+            raise Audio8SpaceError(f"{repo} is starting or does not expose the Audio8 API. Check the Space and retry.")
+        health.raise_for_status()
+        try:
+            status = json.loads(health.json()["data"][0])
+        except (ValueError, TypeError, KeyError, IndexError):
             status = None
-            if health.is_success:
-                try:
-                    status = json.loads(health.json()["data"][0])
-                except (ValueError, TypeError, KeyError, IndexError):
-                    pass
-            elif not fingerprint or health.status_code not in (404, 429, 500, 502, 503, 504):
-                if health.status_code == 404:
-                    raise Audio8SpaceError(f"Deploy the Audio8 worker to {repo} before choosing Space rendering.")
-                health.raise_for_status()
-            if not fingerprint or (isinstance(status, dict) and status.get("deployment") == fingerprint):
-                break
-            stage = get(f"https://huggingface.co/api/spaces/{repo}/runtime").get("stage")
-            if stage in ("BUILD_ERROR", "RUNTIME_ERROR", "CONFIG_ERROR", "PAUSED"):
-                raise Audio8SpaceError(f"Audio8 Space is {stage}. Open {repo} to see its build logs.")
-            if monotonic() >= deadline:
-                raise Audio8SpaceError(f"The updated renderer on {repo} is still starting. Retry when it is running.")
-            if not waiting:
-                report("Waiting for Hugging Face to restart the renderer…")
-                waiting = True
-            self.cancel.wait(5)
         if (not isinstance(status, dict) or status.get("protocol") != PROTOCOL
                 or status.get("model_revision") != MODEL_REVISION or status.get("sample_rate") != SAMPLE_RATE
                 or type(status.get("max_batch")) is not int or status["max_batch"] < 1):
-            raise Audio8SpaceError(f"Update audio8_worker.py on {repo} before rendering with this KokoroHF version.")
+            raise Audio8SpaceError(f"The worker on {repo} is incompatible. Deploy a compatible Space worker and retry.")
 
-        self._client = retry(lambda: Client(
+        self._client = self._retry_connection(lambda: Client(
             url, hf_token=token, download_files=self._downloads.name, verbose=False,
             analytics_enabled=False, max_workers=3, httpx_kwargs={"timeout": httpx.Timeout(75, read=None)},
         ))
@@ -278,6 +305,9 @@ class Audio8SpaceRun:
             self.on_status(message, False)
 
     def _call(self, endpoint, *args):
+        return self._retry_connection(lambda: self._submit_job(endpoint, *args))
+
+    def _submit_job(self, endpoint, *args):
         self._check_cancel()
         job = self._client.submit(*args, api_name=endpoint)
         while not job.done():
