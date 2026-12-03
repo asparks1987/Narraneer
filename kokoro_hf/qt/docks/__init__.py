@@ -7,8 +7,9 @@ from .voice_clone_dock import VoiceCloneDock
 from .timeline_dock import TimelineDock
 from .transport_dock import TransportDock
 from .video_dock import VideoDock
+from .book_navigator_dock import BookNavigatorDock
 
 __all__ = [
     "TranscriptDock", "SettingsDock", "FXDock", "MixingDock", "LexiconDock", "VoiceCloneDock",
-    "TimelineDock", "TransportDock", "VideoDock",
+    "TimelineDock", "TransportDock", "VideoDock", "BookNavigatorDock",
 ]

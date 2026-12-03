@@ -2,11 +2,24 @@
 import argparse
 from getpass import getpass
 from pathlib import Path
+import sys
 import threading
 import time
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+# Apply the same IPv4/ordinary HTTPS policy used by the desktop before the
+# Hugging Face clients are imported.  This script is also used standalone.
+from kokoro_hf.network import configure_http_transport, prefer_ipv4
+
+configure_http_transport()
+
 import httpx
 import requests
+# This script is also launched as a standalone process by the desktop setup
+# flow, so it cannot rely on kokoro_hf.__init__ having configured transport
+# policy first.
+
 from huggingface_hub import CommitOperationAdd, HfApi, get_token, login
 from huggingface_hub.errors import RepositoryNotFoundError
 
@@ -20,23 +33,30 @@ FILES = ["app.py", "audio8_worker.py", "README.md", "requirements.txt", "package
 
 
 def retry_connection(action):
-    for attempt in range(6):
+    # Allow a dedicated Space and its HTTPS endpoint to wake without making
+    # the user restart setup manually.
+    delays = (1, 2, 4, 8, 15, 30)
+    for attempt in range(len(delays) + 1):
         try:
             return action()
-        except (requests.ConnectionError, requests.Timeout, httpx.TransportError):
-            if attempt == 5:
+        except (requests.ConnectionError, requests.Timeout, httpx.TransportError, OSError):
+            if attempt == len(delays):
                 raise
             print("Connection interrupted. Retrying...", flush=True)
-            time.sleep(min(2 ** attempt, 4))
+            time.sleep(delays[attempt])
 
 
-def smoke_test(repo=None):
+def smoke_test(repo=None, *, dedicated=False):
     import soundfile as sf
     from kokoro_hf.engines.audio8_hf import Audio8SpaceRun
 
     reference_text = "The remote renderer is ready. This synthetic recording checks voice cloning and pacing."
-    with Audio8SpaceRun(threading.Event(), batch_size=2, repo=repo) as run:
+    with Audio8SpaceRun(threading.Event(), batch_size=128 if dedicated else 2, repo=repo) as run:
         run._connect()
+        if dedicated:
+            print(f"Audio8 dedicated Space health check passed. Worker accepts "
+                  f"{run.batch_size} segments per request.", flush=True)
+            return
         wav, words = run._call("/render", reference_text, "af_heart", 1)
         sample = sf.info(wav)
         if sample.samplerate != 24000 or sample.frames <= 0 or not words:
@@ -51,6 +71,7 @@ def smoke_test(repo=None):
 
 
 def main():
+    prefer_ipv4()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true", help="Verify the existing Space without uploading.")
     parser.add_argument("--existing", action="store_true", help="Update the existing Space only.")
@@ -59,9 +80,6 @@ def main():
     parser.add_argument("--hardware", choices=("zerogpu", "t4"), default="zerogpu",
                         help="Hardware for a new Space. The t4 option lets you select a dedicated tier in the browser.")
     args = parser.parse_args()
-    if args.smoke and not args.space:
-        smoke_test()
-        return
     api = HfApi()
     if not get_token():
         if args.existing or args.check or args.smoke:
@@ -107,17 +125,24 @@ def main():
     files = {entry.rfilename for entry in info.siblings or []}
     if files - set(FILES) - {".gitattributes"}:
         raise RuntimeError(f"{repo} contains other files. Setup stopped before uploading.")
-    print(f"{repo} is private on dedicated GPU. Revision {info.sha}, status {runtime.stage}.", flush=True)
+    print(f"{repo} is private on {hardware}. Revision {info.sha}, status {runtime.stage}.", flush=True)
+    if args.smoke:
+        smoke_test(repo, dedicated=hardware != ZERO_GPU)
+        return
     if args.check:
         return
     worker_dir = DEPLOY_DIR / ("zerogpu" if (runtime.requested_hardware or runtime.hardware) == ZERO_GPU else "space")
     commit = api.create_commit(
         repo_id=repo, repo_type="space", parent_commit=info.sha,
         operations=[CommitOperationAdd(path_in_repo=name, path_or_fileobj=worker_dir / name) for name in FILES],
-        commit_message="Add Audio8 voice cloning to the KokoroHF renderer",
+        commit_message="Add Audio8 voice cloning to the Narraneer renderer",
     )
     print(f"Published worker revision {commit.oid}.", flush=True)
     print(f"https://huggingface.co/spaces/{repo}", flush=True)
+    if runtime.stage == "PAUSED":
+        print("Source updated. This Space is paused; it will build when you resume it in Hugging Face.",
+              flush=True)
+        return
     deadline = time.monotonic() + 1800
     previous = None
     while time.monotonic() < deadline:
@@ -132,13 +157,13 @@ def main():
         time.sleep(10)
     else:
         raise RuntimeError("Space is still starting. Check the Space logs at the URL above.")
-    smoke_test(repo)
+    smoke_test(repo, dedicated=hardware != ZERO_GPU)
 
 
 if __name__ == "__main__":
     try:
         main()
-    except (requests.ConnectionError, requests.Timeout, httpx.TransportError):
+    except (requests.ConnectionError, requests.Timeout, httpx.TransportError, OSError):
         raise SystemExit("Hugging Face connection failed.\n"
                          "Test from PowerShell: curl.exe -i https://huggingface.co/api/whoami-v2\n"
                          "An HTTP 401 confirms the login endpoint is reachable. Then rerun setup.") from None

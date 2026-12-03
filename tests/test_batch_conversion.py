@@ -3,11 +3,46 @@ pipeline (kokoro_engine.py:568-705, 910-1061). caching=False throughout
 (via make_config's default) except where noted."""
 import asyncio
 import json
+import threading
 
 import pytest
 
 from kokoro_hf.engine import runtime
 from kokoro_hf.engine import stats as generation_stats
+
+
+def test_dirty_clip_batch_waits_at_clip_boundary_when_paused():
+    from kokoro_hf.engine.conversion import ConversionMixin
+
+    class Harness(ConversionMixin):
+        def __init__(self):
+            self.cancel_event = threading.Event()
+            self.pause_event = threading.Event()
+            self.started = []
+
+        async def generate_clip_audio(self, chunk):
+            self.started.append(chunk[0])
+            if chunk[0] == 0:
+                self.pause_event.set()
+            return [{"text": chunk[1], "path": f"{chunk[0]}.wav", "duration": 1.0}]
+
+    async def run():
+        harness = Harness()
+        task = asyncio.create_task(harness.generate_dirty_clips([
+            ("first", "one", {}), ("second", "two", {}),
+        ]))
+        for _ in range(20):
+            await asyncio.sleep(0.01)
+            if harness.pause_event.is_set():
+                break
+        await asyncio.sleep(0.05)
+        assert harness.started == [0]
+        harness.pause_event.clear()
+        result = await task
+        assert harness.started == [0, 1]
+        assert all(item["success"] for item in result)
+
+    asyncio.run(run())
 
 
 def test_process_chunk_task_writes_named_part_files(engine, fake_pipeline, make_config, isolated_dirs):

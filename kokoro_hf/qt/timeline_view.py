@@ -837,6 +837,7 @@ class TrackHeaderView(QGraphicsView):
 class TimelineView(QGraphicsView):
     generateClipRequested = Signal(str)
     playClipRequested = Signal(str)  # context-menu Play: seek the transport to the clip and play
+    playSpliceRequested = Signal(str)  # audition a pickup with a short neighboring crossfade
     fxPresetRequested = Signal(str, str)  # (clip_id, preset_name); "" clears
     clipDragReassigned = Signal(str, str, bool)  # (clip_id, target_track_id, reassign_character)
     subRangeTtsRequested = Signal(str, int, int)  # (clip_id, sub_start, sub_end) text offsets
@@ -851,9 +852,20 @@ class TimelineView(QGraphicsView):
     fadeChanged = Signal(str, str, float)  # (clip_id, "fade_in_s" | "fade_out_s", seconds)
     takeSelected = Signal(str, int)
     takeDeleteRequested = Signal(str, int)
+    takeCompareRequested = Signal(str)
+    clipDeleteRequested = Signal(str)
+    # `close_gap=True` ripples following text clips; False preserves the
+    # deleted clip's occupied time by giving the following clip an explicit
+    # gap override.
+    clipDeleteWithTimingRequested = Signal(str, bool)
+    clipsDeleteRequested = Signal(object)
+    clipsGenerateRequested = Signal(object)
     statusChangeRequested = Signal(str, str)
+    skipReadingRequested = Signal(str, bool)
     alignWordsRequested = Signal(str)
     fitToSlotRequested = Signal(str)
+    pickupRecordRequested = Signal(str)
+    pickupImportRequested = Signal(str)
     markerAddRequested = Signal(float)
     markerMoved = Signal(str, float)
     markerRenameRequested = Signal(str)
@@ -875,6 +887,7 @@ class TimelineView(QGraphicsView):
         self._selection_model = selection_model
         self._blocks_by_clip_id: dict = {}
         self._selected_block: Optional[ClipBlockItem] = None
+        self._selected_blocks: set[ClipBlockItem] = set()
         self._document = None
         self._arrangement: Optional[Arrangement] = None
         # Optional `(clip) -> (samples, rate) | None` the owner passes so the
@@ -983,6 +996,11 @@ class TimelineView(QGraphicsView):
             play_action.triggered.connect(
                 lambda checked=False, cid=block.clip_id: self.playClipRequested.emit(cid)
             )
+            splice_action = menu.addAction("Audition splice")
+            splice_action.setToolTip("Hear this clip with a short crossfade into its previous clip.")
+            splice_action.triggered.connect(
+                lambda checked=False, cid=block.clip_id: self.playSpliceRequested.emit(cid)
+            )
 
         clip = self._document.get_clip(block.clip_id) if self._document is not None else None
         if clip is not None and clip.timeline_timestamp is not None:
@@ -1012,6 +1030,35 @@ class TimelineView(QGraphicsView):
                 fit = menu.addAction("Fit to slot")
                 fit.setToolTip("Regenerate faster or slower, or time-stretch, until the clip fills its target.")
                 fit.triggered.connect(lambda checked=False, cid=clip.id: self.fitToSlotRequested.emit(cid))
+
+            pickup = menu.addMenu("Pickup")
+            pickup.addAction("Record pickup…").triggered.connect(
+                lambda checked=False, cid=clip.id: self.pickupRecordRequested.emit(cid))
+            pickup.addAction("Import pickup…").triggered.connect(
+                lambda checked=False, cid=clip.id: self.pickupImportRequested.emit(cid))
+
+            skip = menu.addAction("Skip reading")
+            skip.setCheckable(True)
+            skip.setChecked(bool(getattr(clip, "skip_reading", False)))
+            skip.setToolTip("Keep this passage visible but omit its audio from playback and export.")
+            skip.triggered.connect(
+                lambda checked=False, cid=clip.id: self.skipReadingRequested.emit(cid, bool(checked)))
+
+            menu.addSeparator()
+            selected = tuple(getattr(self._selection_model, "selected_clip_ids", ()))
+            if clip.id in selected and len(selected) > 1:
+                menu.addAction(f"Generate {len(selected)} selected clips").triggered.connect(
+                    lambda checked=False, ids=selected: self.clipsGenerateRequested.emit(ids))
+                menu.addAction(f"Delete {len(selected)} selected clips").triggered.connect(
+                    lambda checked=False, ids=selected: self.clipsDeleteRequested.emit(ids))
+            else:
+                menu.addAction("Delete clip").triggered.connect(
+                    lambda checked=False, cid=clip.id: self.clipDeleteRequested.emit(cid))
+                delete_menu = menu.addMenu("Delete with timing…")
+                delete_menu.addAction("Close gap").triggered.connect(
+                    lambda checked=False, cid=clip.id: self.clipDeleteWithTimingRequested.emit(cid, True))
+                delete_menu.addAction("Keep timing").triggered.connect(
+                    lambda checked=False, cid=clip.id: self.clipDeleteWithTimingRequested.emit(cid, False))
 
         return menu
 
@@ -1087,6 +1134,8 @@ class TimelineView(QGraphicsView):
             action = delete_menu.addAction(f"Take {index + 1}")
             action.triggered.connect(
                 lambda checked=False, cid=clip.id, i=index: self.takeDeleteRequested.emit(cid, i))
+        menu.addAction("Compare takes…").triggered.connect(
+            lambda checked=False, cid=clip.id: self.takeCompareRequested.emit(cid))
 
     def _build_ruler_menu(self, scene_x: float) -> QMenu:
         menu = QMenu(self)
@@ -1276,7 +1325,7 @@ class TimelineView(QGraphicsView):
 
         if self._selection_model is None:
             return
-        self._select_clip_block_at(pos)
+        self._select_clip_block_at(pos, additive=shift)
 
     def _track_at_y(self, document, y: float):
         tracks = document.used_tracks()
@@ -1445,11 +1494,14 @@ class TimelineView(QGraphicsView):
                 points[i][1] = round(max(0.0, min(AUTOMATION_MAX_GAIN, points[i][1] + delta)), 3)
             self.automationChanged.emit(track_id, points)
 
-    def _select_clip_block_at(self, pos) -> None:
+    def _select_clip_block_at(self, pos, additive: bool = False) -> None:
         block = self._clip_block_at(pos)
         if block is not None:
             if block.clip_id is not None:
-                self._selection_model.select_clip(block.clip_id)
+                if additive:
+                    self._selection_model.toggle_clip(block.clip_id)
+                else:
+                    self._selection_model.select_clip(block.clip_id)
             return
         item = self.itemAt(pos)
         character_id = getattr(item, "character_id", None) if item is not None else None
@@ -1459,16 +1511,21 @@ class TimelineView(QGraphicsView):
             self._selection_model.clear()
 
     def _on_selection_changed(self) -> None:
-        if self._selected_block is not None:
-            self._selected_block.set_selected(False)
-            self._selected_block = None
-
-        clip_id = self._selection_model.selected_clip_id
-        block = self._blocks_by_clip_id.get(clip_id) if clip_id is not None else None
-        if block is not None:
+        for block in getattr(self, "_selected_blocks", set()):
+            block.set_selected(False)
+        self._selected_blocks = set()
+        self._selected_block = None
+        self._selected_blocks = set()
+        clip_ids = tuple(getattr(self._selection_model, "selected_clip_ids", ()))
+        for index, clip_id in enumerate(clip_ids):
+            block = self._blocks_by_clip_id.get(clip_id)
+            if block is None:
+                continue
             block.set_selected(True)
-            self.ensureVisible(block)
-            self._selected_block = block
+            self._selected_blocks.add(block)
+            if index == 0:
+                self.ensureVisible(block)
+                self._selected_block = block
 
     # -- playhead --------------------------------------------------------------------
 
@@ -1663,6 +1720,8 @@ class TimelineView(QGraphicsView):
                 loop_marks = tuple(self._loop_marks_px(clip))
             else:
                 label = character.name if character is not None else ""
+                if getattr(clip, "skip_reading", False):
+                    label = f"[Skipped] {label}"
             fit = None
             target = None if clip.has_placeholder else fit_ops.target_duration_s(clip)
             if target is not None:
@@ -1687,7 +1746,7 @@ class TimelineView(QGraphicsView):
 
             state = (x, y, width, height, color, label, clip.id in overlapping, nested_value, clip.is_bed,
                      loop_marks, fit, placed.estimated, placed.start_s, placed.duration_s, fades, fx_active,
-                     audio_path)
+                     audio_path, bool(getattr(clip, "skip_reading", False)))
             block = self._blocks_by_clip_id.get(clip.id)
             if block is None:
                 block = ClipBlockItem()

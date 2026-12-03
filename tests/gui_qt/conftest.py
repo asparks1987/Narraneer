@@ -90,6 +90,10 @@ def qt_app(tmp_path, monkeypatch, qtbot):
     from kokoro_hf.engine import asr
     monkeypatch.setattr(asr, "transcribe_wav_words", lambda *a, **k: [])
 
+    from kokoro_hf.qt.settings import save_settings
+    save_settings(qt_app_module.CONFIG_FILE, {
+        "default_engine": "kokoro", "audio8_asr_terms_accepted": True,
+    })
     app = qt_app_module.QtTTSApp()
     qtbot.addWidget(app)
     # FX presets and text extraction are module functions the GUI calls

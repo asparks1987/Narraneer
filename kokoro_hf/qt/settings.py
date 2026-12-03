@@ -55,6 +55,18 @@ def migrate_engine_settings(settings: dict, engine_ids=None) -> dict:
     engines = settings.get("engines")
     if not isinstance(engines, dict):
         engines = settings["engines"] = {}
+    # The previous Audio8 default was one item. Move existing installs to
+    # hardware based batching once; later explicit choices of one are kept.
+    if not settings.get("audio8_auto_batch_migrated"):
+        audio8 = engines.get("audio8")
+        if isinstance(audio8, dict) and audio8.get("gpu_batch_size") == 1:
+            audio8["gpu_batch_size"] = 0
+        settings["audio8_auto_batch_migrated"] = True
+    if not settings.get("audio8_space_batch_128_migrated"):
+        audio8 = engines.get("audio8")
+        if isinstance(audio8, dict) and audio8.get("space_batch_size") == 1:
+            audio8["space_batch_size"] = 128
+        settings["audio8_space_batch_128_migrated"] = True
     if not flat:
         return settings
     voice_engine = settings.get("default_engine") or registry.DEFAULT_ENGINE_ID

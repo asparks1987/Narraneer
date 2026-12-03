@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import os
 import threading
+import time
 from contextlib import contextmanager
 from typing import Optional
 
@@ -126,6 +127,28 @@ _model_device = None
 _model_pool = []
 _model_pool_busy = []
 _model_pool_cv = threading.Condition()
+_local_render_count = 0
+
+
+@contextmanager
+def _local_render():
+    """Keep CUDA replicas alive only while local render work owns them."""
+    global _local_render_count, _model, _model_device
+    with _model_lock:
+        _local_render_count += 1
+    try:
+        yield
+    finally:
+        with _model_lock, _model_pool_cv:
+            _local_render_count -= 1
+            if (_local_render_count == 0 and getattr(_model_device, "type", None) == "cuda"
+                    and not any(_model_pool_busy)):
+                import torch
+
+                _model = _model_device = None
+                _model_pool.clear()
+                _model_pool_busy.clear()
+                torch.cuda.empty_cache()
 
 
 def _resolve_device(device=None):
@@ -148,7 +171,23 @@ def _resolve_device(device=None):
     return torch.device("cpu")
 
 
-def _get_model(device=None):
+def _automatic_gpu_batch_size(device=None):
+    """Choose a conservative throughput target from installed CUDA memory."""
+    import torch
+
+    if _resolve_device(device).type != "cuda":
+        return 1
+    memory_gib = torch.cuda.get_device_properties(torch.cuda.current_device()).total_memory / (1024 ** 3)
+    if memory_gib >= 16:
+        return 8
+    if memory_gib >= 7:
+        return 4
+    if memory_gib >= 5:
+        return 2
+    return 1
+
+
+def _get_model(device=None, on_status=None):
     global _model, _processor, _model_device, _model_pool
     with _model_lock:
         target_device = _resolve_device(device if device is not None else _model_device)
@@ -165,21 +204,41 @@ def _get_model(device=None):
                 "The Audio8 engine needs the 'transformers' package "
                 "(pip install -r requirements.txt)."
             ) from e
+        # Track the attempted device so a failed CUDA load can release its allocator cache.
+        _model_device = target_device
         try:
-            processor = AutoProcessor.from_pretrained(TTS_MODEL_ID, trust_remote_code=True)
-            model = _load_model_instance(AutoModel, target_device)
+            if on_status:
+                on_status("Audio8: checking locally cached model files…", False)
+            processor = _processor or _from_pretrained_cached_first(AutoProcessor, on_status)
+            if on_status:
+                on_status("Audio8: loading model and codec…", False)
+            model = _load_model_instance(AutoModel, target_device, on_status)
         except Exception as e:
+            if on_status:
+                on_status(f"Audio8: model setup failed: {e}", True)
             raise RuntimeError(f"Failed to load {TTS_MODEL_ID}: {e}") from e
         _model, _processor, _model_device = model, processor, target_device
         with _model_pool_cv:
             _model_pool[:] = [model]
             _model_pool_busy[:] = [False]
             _model_pool_cv.notify_all()
+        if on_status:
+            on_status("Audio8: model ready. Generating audio…", False)
         return _model, _processor
 
 
-def _load_model_instance(auto_model, target_device):
-    model = auto_model.from_pretrained(TTS_MODEL_ID, trust_remote_code=True)
+def _from_pretrained_cached_first(loader, on_status=None):
+    """Avoid Hub metadata requests when the local Audio8 cache is complete."""
+    try:
+        return loader.from_pretrained(TTS_MODEL_ID, trust_remote_code=True, local_files_only=True)
+    except OSError:
+        if on_status:
+            on_status("Audio8: cached files incomplete; downloading missing files…", False)
+        return loader.from_pretrained(TTS_MODEL_ID, trust_remote_code=True)
+
+
+def _load_model_instance(auto_model, target_device, on_status=None):
+    model = _from_pretrained_cached_first(auto_model, on_status)
     model = model.to(target_device)
     model.eval()
     return model
@@ -222,6 +281,10 @@ def _acquire_model(primary):
     try:
         yield model
     finally:
+        # Audio8 leaves its last batch's KV tensors on the attention modules.
+        for module in model.modules():
+            if getattr(module, "kv_cache", None) is not None:
+                module.kv_cache = None
         with _model_pool_cv:
             _model_pool_busy[index] = False
             _model_pool_cv.notify()
@@ -281,6 +344,7 @@ class Audio8Model(ModelBase):
         transcript = self._engine.resolve_voice_transcript(voice)
         options = {key: config.get(key, default) for key, default in (
             ("max_new_tokens", 1024), ("temperature", 0.8), ("top_p", 0.95), ("top_k", 50),
+            ("fast_cuda_matmul", False),
         )}
         with self._engine.space_run(config) as run:
             for start in range(0, len(texts), run.batch_size):
@@ -295,7 +359,7 @@ class Audio8Model(ModelBase):
                     for text in texts]
         audio_items = []
         for start in range(0, len(texts), batch_size):
-            audio_items.extend(self._engine.generate_segments_batch(
+            audio_items.extend(self._engine._generate_batch_with_retry(
                 texts[start:start + batch_size], voice, transcript, speed, lang_code,
             ))
         return [Synthesis(audio, []) for audio in audio_items]
@@ -343,6 +407,9 @@ class Audio8Engine(EngineRunner):
         self.top_k = 50
         self.gpu_workers = 1
         self.gpu_batch_size = 1
+        self.fast_cuda_matmul = False
+        self._batch_cv = threading.Condition()
+        self._batch_queue = []
 
         # Project dir whose bundled references were last encoded into the
         # ref-codes cache (see `warm_reference_codes`).
@@ -360,7 +427,8 @@ class Audio8Engine(EngineRunner):
     async def generate_preview(self, text, voice, speed, output_path, extra_config=None, **kwargs):
         config = dict(extra_config or {})
         if config.get("render_location") != "space":
-            return await super().generate_preview(text, voice, speed, output_path, config, **kwargs)
+            with _local_render():
+                return await super().generate_preview(text, voice, speed, output_path, config, **kwargs)
         self.cancel_event.clear()
         with self.space_run(config) as run:
             config["_audio8_space_run"] = run
@@ -368,7 +436,17 @@ class Audio8Engine(EngineRunner):
 
     async def generate_dirty_clips(self, clips_with_configs, progress_callback=None):
         if not clips_with_configs or clips_with_configs[0][2].get("render_location") != "space":
-            return await super().generate_dirty_clips(clips_with_configs, progress_callback)
+            with _local_render():
+                if not clips_with_configs:
+                    return []
+                # A GPU batch needs this many clip workers to arrive together.
+                # The GPU still uses one model replica unless explicitly changed.
+                config = clips_with_configs[0][2]
+                batch_size = self._configured_batch_size(config)
+                items = [(cid, text, {**clip_config,
+                                      "num_threads": max(batch_size, clip_config.get("num_threads") or 1)})
+                         for cid, text, clip_config in clips_with_configs]
+                return await super().generate_dirty_clips(items, progress_callback)
         self.cancel_event.clear()
         with self.space_run(clips_with_configs[0][2]) as run:
             # Leave enough clip workers available to fill a single GPU batch.
@@ -379,12 +457,92 @@ class Audio8Engine(EngineRunner):
 
     async def _process_text_async(self, text, config):
         if config.get("render_location") != "space":
-            return await super()._process_text_async(text, config)
+            with _local_render():
+                batch_size = self._configured_batch_size(config)
+                local_config = {**config, "num_threads": max(batch_size, config.get("num_threads") or 1)}
+                return await super()._process_text_async(text, local_config)
         with self.space_run(config) as run:
             return await super()._process_text_async(text, {**config, "_audio8_space_run": run})
 
     def _local_model(self):
-        return _get_model(self.local_device) if self.local_device else _get_model()
+        if _resolve_device(self.local_device).type == "cuda":
+            import torch
+            torch.set_float32_matmul_precision("high" if self.fast_cuda_matmul else "highest")
+        # Keep the no-callback call shape compatible with lightweight model
+        # loaders used by integrations and tests; real status callbacks still
+        # receive first-load progress.
+        if self.local_device:
+            return (_get_model(self.local_device, self.on_status) if self.on_status
+                    else _get_model(self.local_device))
+        return _get_model(on_status=self.on_status) if self.on_status else _get_model()
+
+    def _configured_batch_size(self, config):
+        requested = int(config.get("gpu_batch_size", 0) or 0)
+        if requested:
+            return max(1, min(requested, 8))
+        return _automatic_gpu_batch_size(self.local_device)
+
+    def _generate_batch_with_retry(self, texts, ref_wav_path, ref_transcript, speed, lang_code):
+        try:
+            return self.generate_segments_batch(texts, ref_wav_path, ref_transcript, speed, lang_code)
+        except Exception as exc:
+            import torch
+            if not isinstance(exc, torch.cuda.OutOfMemoryError) or len(texts) == 1:
+                raise
+            torch.cuda.empty_cache()
+            if self.on_status:
+                self.on_status("Audio8: GPU memory full; retrying a smaller batch…", False)
+            midpoint = len(texts) // 2
+            return (self._generate_batch_with_retry(texts[:midpoint], ref_wav_path, ref_transcript, speed, lang_code)
+                    + self._generate_batch_with_retry(texts[midpoint:], ref_wav_path, ref_transcript, speed, lang_code))
+
+    def _queue_segment(self, text, ref_wav_path, ref_transcript, speed, lang_code):
+        """Combine nearby clip requests with matching reference and sampling settings."""
+        key = (ref_wav_path, ref_transcript, speed, lang_code,
+               self.max_new_tokens, self.temperature, self.top_p, self.top_k,
+               self.fast_cuda_matmul)
+        request = {"text": text, "key": key, "done": False}
+        with self._batch_cv:
+            self._batch_queue.append(request)
+            self._batch_cv.notify_all()
+            while not request["done"]:
+                if self._batch_queue and self._batch_queue[0] is request:
+                    deadline = time.monotonic() + 0.05
+                    while len(self._batch_queue) < self.gpu_batch_size:
+                        remaining = deadline - time.monotonic()
+                        if remaining <= 0:
+                            break
+                        self._batch_cv.wait(remaining)
+                    group = [item for item in self._batch_queue
+                             if item["key"] == key][:self.gpu_batch_size]
+                    for item in group:
+                        self._batch_queue.remove(item)
+                    self._batch_cv.notify_all()
+                    break
+                self._batch_cv.wait()
+            if request["done"]:
+                if "error" in request:
+                    raise request["error"]
+                return request["result"]
+        try:
+            outputs = self._generate_batch_with_retry(
+                [item["text"] for item in group], ref_wav_path, ref_transcript, speed, lang_code,
+            )
+            if len(outputs) != len(group):
+                raise RuntimeError("Audio8 returned the wrong number of audio clips")
+            for item, output in zip(group, outputs):
+                item["result"] = output
+        except BaseException as exc:
+            for item in group:
+                item["error"] = exc
+        finally:
+            with self._batch_cv:
+                for item in group:
+                    item["done"] = True
+                self._batch_cv.notify_all()
+        if "error" in request:
+            raise request["error"]
+        return request["result"]
 
     # -- segment_key hooks (see kokoro_hf/engine/caching.py) --------------
 
@@ -401,7 +559,7 @@ class Audio8Engine(EngineRunner):
         ref_wav = config.get("voice")
         if ref_wav and not (os.path.isabs(ref_wav) and os.path.isfile(ref_wav)):
             ref_wav = self.resolve_voice_path(ref_wav, config.get("project_dir"))
-        return {
+        extra = {
             # Stock attention and sampling replace the previous optimized inference path.
             "inference_revision": 2,
             "ref_transcript": self.resolve_voice_transcript(ref_wav),
@@ -409,7 +567,11 @@ class Audio8Engine(EngineRunner):
             "temperature": config.get("temperature", 0.8),
             "top_p": config.get("top_p", 0.95),
             "top_k": config.get("top_k", 50),
+            "fast_cuda_matmul": config.get("fast_cuda_matmul", False),
         }
+        if config.get("render_location") == "space":
+            extra["space_audio_revision"] = 1
+        return extra
 
     def warm_reference_codes(self, project_dir: Optional[str]) -> None:
         """Encodes every reference the project carries into
@@ -466,6 +628,7 @@ class Audio8Engine(EngineRunner):
             return ""
         return Audio8ReferenceStore.read_transcript_file(os.path.splitext(resolved_voice_path)[0] + ".txt")
 
+    @_local_render()
     def _reference_codes_path(self, ref_wav_path: str, ref_transcript: str) -> Optional[str]:
         """Returns the path to a persisted `.npy` of `ref_wav_path`'s
         *encoded* reference ("reference codes" - `ArkttsModel.encode_audio`'s
@@ -519,6 +682,7 @@ class Audio8Engine(EngineRunner):
             return None
         return cache_path
 
+    @_local_render()
     def generate_segments_batch(self, texts, ref_wav_path: str, ref_transcript: str,
                                 speed: float, lang_code: str) -> list[np.ndarray]:
         """Generate compatible pieces in one Audio8 batch on one replica."""
@@ -553,6 +717,7 @@ class Audio8Engine(EngineRunner):
                 outputs.append(np.asarray(audio, dtype=np.float32).reshape(-1))
         return outputs
 
+    @_local_render()
     def generate_segment(self, text: str, ref_wav_path: str, ref_transcript: str,
                           speed: float, lang_code: str) -> np.ndarray:
         """Runs one segment through an exclusively borrowed model replica.
@@ -587,6 +752,8 @@ class Audio8Engine(EngineRunner):
         `reference_audio=`/`reference_text=` on a hit - same output, skips
         re-encoding the reference wav through the model's audio codec.
         """
+        if self.gpu_batch_size > 1 and _resolve_device(self.local_device).type == "cuda":
+            return self._queue_segment(text, ref_wav_path, ref_transcript, speed, lang_code)
         primary, processor = self._local_model()
         cached_codes_path = (
             self._reference_codes_path(ref_wav_path, ref_transcript)
@@ -635,13 +802,19 @@ class Audio8Engine(EngineRunner):
                 return super().process_chunk_task(
                     (_index, _text, {**config, "_audio8_space_run": run}), progress_callback,
                 )
+        with _local_render():
+            return self._process_local_chunk(chunk_data, progress_callback)
+
+    def _process_local_chunk(self, chunk_data, progress_callback):
+        _, _, config = chunk_data
         self.cache_reference_codes = config.get('cache_reference_codes', True)
         self.max_new_tokens = config.get('max_new_tokens', 1024)
         self.temperature = config.get('temperature', 0.8)
         self.top_p = config.get('top_p', 0.95)
         self.top_k = config.get('top_k', 50)
+        self.fast_cuda_matmul = config.get('fast_cuda_matmul', False)
         self.gpu_workers = max(1, min(config.get('gpu_workers', 1), AUDIO8_MAX_GPU_WORKERS))
-        self.gpu_batch_size = max(1, min(config.get('gpu_batch_size', 1), 8))
+        self.gpu_batch_size = self._configured_batch_size(config)
         if self.gpu_workers > 1:
             try:
                 self._local_model()
@@ -695,13 +868,15 @@ class Audio8BackendAdapter(BackendHooksMixin):
                         default="local", choices=[("Local", "local"), ("Hugging Face Space", "space")],
                         group="Advanced"),
             ConfigField("space_batch_size", "Space Batch Size", ConfigFieldType.INT,
-                        default=1, min=1, max=MAX_SPACE_BATCH, step=1, group="Advanced"),
+                        default=128, min=1, max=MAX_SPACE_BATCH, step=1, group="Advanced"),
             ConfigField("cache_reference_codes", "Cache Reference Encoding", ConfigFieldType.BOOL,
                         default=True, group="Advanced"),
             ConfigField("gpu_workers", "Concurrent GPU Jobs", ConfigFieldType.INT,
                         default=1, min=1, max=AUDIO8_MAX_GPU_WORKERS, step=1, group="Advanced"),
-            ConfigField("gpu_batch_size", "GPU Batch Size", ConfigFieldType.INT,
-                        default=1, min=1, max=8, step=1, group="Advanced"),
+            ConfigField("gpu_batch_size", "GPU Batch Size (0 = Auto)", ConfigFieldType.INT,
+                        default=0, min=0, max=8, step=1, group="Advanced"),
+            ConfigField("fast_cuda_matmul", "Fast CUDA Matmul", ConfigFieldType.BOOL,
+                        default=False, group="Advanced"),
             # `ArkttsModel.generate`/`generate_audio` sampling knobs (see
             # `Audio8Engine.__init__`/`process_chunk_task`/`generate_segment`)
             # - model-specific, unlike everything above, so broken out into

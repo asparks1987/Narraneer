@@ -1,12 +1,13 @@
-"""Install the optional NVIDIA runtime for the Windows desktop app."""
+"""Install the optional NVIDIA runtime after the user accepts NVIDIA's terms."""
 
+import argparse
 import subprocess
 import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from kokoro_hf.installer_support import CUDA_RUNTIME_DIR, installed_profile
+from kokoro_hf.installer_support import cuda_runtime_directory
 
 
 WHEELS = (
@@ -28,24 +29,32 @@ print(f"CUDA {torch.version.cuda}: {torch.cuda.get_device_name()}")
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--accept-nvidia-terms", action="store_true")
+    if not parser.parse_args().accept_nvidia_terms:
+        parser.error("Review the CUDA Toolkit and cuDNN terms in Narraneer's GPU setup before accepting.")
     if sys.platform != "win32" or sys.version_info[:2] != (3, 12):
-        raise SystemExit("Run this script with KokoroHF's bundled Windows Python 3.12.")
-    profile = installed_profile()
-    destination = profile / CUDA_RUNTIME_DIR
-    profile.mkdir(parents=True, exist_ok=True)
-    python = [sys.executable, "-E", "-s", "-B"]
+        raise SystemExit("GPU setup requires Windows and Python 3.12.")
+    destination = cuda_runtime_directory()
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    python = [str(Path(sys.executable).with_name("python.exe")), "-E", "-s", "-B"]
     if destination.exists():
         subprocess.run([*python, "-c", PROBE, str(destination)], check=True)
         return
-    with TemporaryDirectory(prefix="pytorch-install-", dir=profile) as temp:
+    with TemporaryDirectory(prefix="pytorch-install-", dir=destination.parent) as temp:
         requirements = Path(temp) / "requirements.txt"
         requirements.write_text("\n".join(WHEELS) + "\n", encoding="ascii")
         staging = Path(temp) / "runtime"
         subprocess.run([*python, "-m", "pip", "install", "--no-compile", "--no-deps",
                         "--require-hashes", "--target", str(staging), "-r", str(requirements)], check=True)
         subprocess.run([*python, "-c", PROBE, str(staging)], check=True)
-        staging.rename(destination)
-    print("CUDA runtime installed. Reopen KokoroHF and select CUDA under Options > Device.")
+        try:
+            staging.rename(destination)
+        except OSError:
+            if not destination.is_dir():
+                raise
+            subprocess.run([*python, "-c", PROBE, str(destination)], check=True)
+    print("CUDA runtime installed. Reopen Narraneer and select CUDA under Options > Device.")
 
 
 if __name__ == "__main__":

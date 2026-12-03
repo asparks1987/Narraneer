@@ -3,17 +3,17 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>KokoroHF changelog · Kokoro TTS GUI updates</title>
-<meta name="description" content="Every change to KokoroHF, the Kokoro TTS GUI and text-based audio editor, version by version: what each feature does, where it lives in the app, and what it means for existing projects." />
+<title>Narraneer changelog · audiobook editor updates</title>
+<meta name="description" content="Every change to Narraneer, the Audio8-focused text-based audiobook editor, version by version: what each feature does, where it lives in the app, and what it means for existing projects." />
 <meta name="robots" content="index, follow, max-image-preview:large" />
-<link rel="canonical" href="https://asparks1987.github.io/KokoroHF/changes.html" />
+<link rel="canonical" href="https://asparks1987.github.io/Narraneer/changes.html" />
 <meta name="theme-color" content="#1e1f22" />
-<meta property="og:site_name" content="KokoroHF" />
-<meta property="og:title" content="KokoroHF changelog · Kokoro TTS GUI updates" />
-<meta property="og:description" content="Every change to KokoroHF, the Kokoro TTS GUI and text-based audio editor, version by version: what each feature does, where it lives in the app, and what it means for existing projects." />
+<meta property="og:site_name" content="Narraneer" />
+<meta property="og:title" content="Narraneer changelog · audiobook editor updates" />
+<meta property="og:description" content="Every change to Narraneer, the Audio8-focused text-based audiobook editor, version by version: what each feature does, where it lives in the app, and what it means for existing projects." />
 <meta property="og:type" content="article" />
-<meta property="og:url" content="https://asparks1987.github.io/KokoroHF/changes.html" />
-<meta property="og:image" content="https://asparks1987.github.io/KokoroHF/assets/shell_dark.png" />
+<meta property="og:url" content="https://asparks1987.github.io/Narraneer/changes.html" />
+<meta property="og:image" content="https://asparks1987.github.io/Narraneer/assets/shell_dark.png" />
 <meta name="twitter:card" content="summary_large_image" />
 <script type="application/ld+json">
 {
@@ -23,14 +23,14 @@
     {
       "@type": "ListItem",
       "position": 1,
-      "name": "KokoroHF",
-      "item": "https://asparks1987.github.io/KokoroHF/"
+      "name": "Narraneer",
+      "item": "https://asparks1987.github.io/Narraneer/"
     },
     {
       "@type": "ListItem",
       "position": 2,
       "name": "Changelog",
-      "item": "https://asparks1987.github.io/KokoroHF/changes.html"
+      "item": "https://asparks1987.github.io/Narraneer/changes.html"
     }
   ]
 }
@@ -63,7 +63,7 @@
         <g fill="var(--c2)"><rect x="12" y="41" width="4" height="8" rx="2"/><rect x="19" y="36" width="4" height="18" rx="2"/><rect x="26" y="39" width="4" height="12" rx="2"/></g>
         <g fill="var(--c3)"><rect x="33" y="34" width="4" height="22" rx="2"/><rect x="40" y="39" width="4" height="12" rx="2"/><rect x="47" y="42" width="4" height="6" rx="2"/></g>
       </svg>
-      <span class="brand-word">KokoroHF<span class="ver">TBAW · 4.0 beta</span></span>
+      <span class="brand-word">Narraneer<span class="ver">TBAW · 4.0 beta</span></span>
     </a>
     <div class="navlinks">
       <a href="index.html#workflows">Workflows</a>
@@ -81,7 +81,7 @@
       <button class="icon-btn menu-btn" id="menuToggle" aria-label="Open menu" aria-expanded="false">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
       </button>
-      <a class="btn btn-primary" href="https://github.com/asparks1987/KokoroHF" target="_blank" rel="noopener">GitHub</a>
+      <a class="btn btn-primary" href="https://github.com/asparks1987/Narraneer" target="_blank" rel="noopener">GitHub</a>
     </div>
   </nav>
 </header>
@@ -91,7 +91,7 @@
     <div class="wrap">
       <span class="eyebrow c1">Changes</span>
       <h1>Every change, in full</h1>
-      <p class="lede">Browse the feature history below or read the <a class="link" href="https://github.com/asparks1987/KokoroHF/releases">latest GitHub release notes</a>.</p>
+      <p class="lede">Browse the feature history below or read the <a class="link" href="https://github.com/asparks1987/Narraneer/releases">latest GitHub release notes</a>.</p>
       <div class="toc">
         <a href="#v4-0-2">4.0.2</a>
         <a href="#v4-0-0-beta-2">4.0.0-beta.2</a>
@@ -106,7 +106,7 @@
     <div class="wrap">
       <div class="prose reveal">
         <h2><span class="idx">Tag 4.0.2</span>4.0.2</h2>
-        <p>The fork is now KokoroHF across the desktop, Windows installer, and documentation.
+        <p>The fork is now Narraneer across the desktop, Windows installer, and documentation.
           Upgrades keep the existing profile and private Hugging Face renderer. New setups default to
           <code>kokorohf-render</code>. See the <a class="link" href="install.html">installation guide</a>.</p>
       </div>
@@ -252,7 +252,7 @@
           </li>
           <li>
             <h4>Reference video</h4>
-            <p>File &gt; Load Video... (MP4, MOV, MKV, WebM, AVI, M4V) opens a Video tab beside Settings that plays the video muted and follows the transport's play, pause, stop and seek. Its Offset box sets which video time sits at the timeline's 0. Workspace &gt; Simple hides the tab.</p>
+            <p>File &gt; Load Video... (MP4, MOV, MKV, WebM, AVI, M4V) opens a Video tab beside Settings that plays the video muted and follows the transport's play, pause, stop and seek. Its Offset box sets which video time sits at the timeline's 0. Use Workspace panel checkboxes to show or hide Video and the other individual panels.</p>
             <p>The project keeps the video's path, relative to the <code>.tbaw</code> when it can, and asks you to find the file if it has moved. "Bundle the reference video in the project file" in the Export dialog puts the video inside the <code>.tbaw</code> instead (off by default). Save only copies a video you picked with Load Video on this machine. A project someone sent you keeps the copy it came with.</p>
           </li>
           <li>
@@ -346,11 +346,11 @@
           </li>
           <li>
             <h4>Options &gt; Force refresh</h4>
-            <p>Throws away everything the panels remember (stale flags, clip placement, post-processing settings, decoded waveforms, file checks) and rebuilds it from the project. Use it when a panel looks out of date, or after changing a project's files in another program while KokoroHF kept focus.</p>
+            <p>Throws away everything the panels remember (stale flags, clip placement, post-processing settings, decoded waveforms, file checks) and rebuilds it from the project. Use it when a panel looks out of date, or after changing a project's files in another program while Narraneer kept focus.</p>
           </li>
           <li>
             <h4>Files deleted outside the app count when you come back to it</h4>
-            <p>A segment file deleted by hand still marks its clip stale, but KokoroHF now notices when its window becomes active again, after Generate, Open, Save and imports, and on Force refresh, instead of on every repaint. Nothing in the project file changes.</p>
+            <p>A segment file deleted by hand still marks its clip stale, but Narraneer now notices when its window becomes active again, after Generate, Open, Save and imports, and on Force refresh, instead of on every repaint. Nothing in the project file changes.</p>
           </li>
           <li>
             <h4>An FX change no longer freezes a long project</h4>
@@ -391,7 +391,7 @@
         <ul class="change-list">
           <li>
             <h4>Qt frontend, the only frontend</h4>
-            <p><code>python main.py</code> or <code>run.bat</code> launches a PySide6 window of dockable panels: the transcript, the Settings, Audio FX, Lexicon and Voices tabs, the timeline and the transport, under File / Edit / Options / Workspace menus. Every panel can be dragged, stacked into tabs or floated. Workspace &gt; Advanced / Simple / Reset layout are saved layouts, and Simple hides the timeline so the transcript gets the full height. The CustomTkinter app (<code>gui.py</code>) is gone, and PySide6 is a regular dependency.</p>
+            <p><code>python main.py</code> or <code>run.bat</code> launches a PySide6 window of dockable panels: the transcript, Settings, Audio FX, Lexicon, Voices, Book navigator, timeline and transport, under File / Edit / Options / Workspace menus. Every panel can be dragged, stacked into tabs or floated. Workspace provides individual show/hide checkboxes and Reset layout restores Arrangement. The CustomTkinter app (<code>gui.py</code>) is gone, and PySide6 is a regular dependency.</p>
           </li>
           <li>
             <h4>Welcome screen</h4>
@@ -540,7 +540,7 @@
         <g fill="var(--c2)"><rect x="12" y="41" width="4" height="8" rx="2"/><rect x="19" y="36" width="4" height="18" rx="2"/><rect x="26" y="39" width="4" height="12" rx="2"/></g>
         <g fill="var(--c3)"><rect x="33" y="34" width="4" height="22" rx="2"/><rect x="40" y="39" width="4" height="12" rx="2"/><rect x="47" y="42" width="4" height="6" rx="2"/></g>
       </svg>
-          <span class="brand-word">KokoroHF</span>
+          <span class="brand-word">Narraneer</span>
         </a>
         <p class="blurb">A text-based audio workflow. Write the transcript, cast the characters, and the audio follows the text. Not affiliated with the Kokoro or Audio8 model authors.</p>
       </div>
@@ -564,15 +564,15 @@
       <div>
         <h5>Project</h5>
         <ul>
-          <li><a href="https://github.com/asparks1987/KokoroHF" target="_blank" rel="noopener">GitHub</a></li>
-          <li><a href="https://github.com/asparks1987/KokoroHF/blob/main/README.md" target="_blank" rel="noopener">README</a></li>
-          <li><a href="https://github.com/asparks1987/KokoroHF/blob/main/LICENSE" target="_blank" rel="noopener">License</a></li>
-          <li><a href="https://github.com/asparks1987/KokoroHF/issues" target="_blank" rel="noopener">Issues</a></li>
+          <li><a href="https://github.com/asparks1987/Narraneer" target="_blank" rel="noopener">GitHub</a></li>
+          <li><a href="https://github.com/asparks1987/Narraneer/blob/main/README.md" target="_blank" rel="noopener">README</a></li>
+          <li><a href="https://github.com/asparks1987/Narraneer/blob/main/LICENSE" target="_blank" rel="noopener">License</a></li>
+          <li><a href="https://github.com/asparks1987/Narraneer/issues" target="_blank" rel="noopener">Issues</a></li>
         </ul>
       </div>
     </div>
     <div class="bottom">
-      <span>Apache-2.0 · KokoroHF 4.0 beta</span>
+      <span>Apache-2.0 · Narraneer 4.0 beta</span>
       <span>Kokoro by hexgrad · Audio8 models by Audio8 · Pedalboard by Spotify</span>
     </div>
   </div>

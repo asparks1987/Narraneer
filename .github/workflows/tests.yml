@@ -35,7 +35,7 @@ jobs:
 
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version: "3.12"
           # torch alone is several hundred MB; keyed on both requirements files.
           cache: pip
           cache-dependency-path: |
@@ -53,12 +53,12 @@ jobs:
       - name: Install dependencies
         run: |
           pip install -r requirements.txt
-          pip install -r requirements-test.txt
+          pip install -r requirements-test.txt -r requirements-legacy.txt
 
       - name: Run non-GUI test suite
         # -X faulthandler from interpreter start: pytest's own faulthandler
         # only switches on at pytest_configure, after tests/conftest.py
-        # (and torch, pedalboard with it) has already been imported, so a
+        # (and torch with it) has already been imported, so a
         # native crash during those imports printed nothing.
         # --ignore=tests/gui_qt leaves the Qt suite out (its conftest builds
         # the whole app). -p no:pytest-qt keeps the pytest-qt plugin from

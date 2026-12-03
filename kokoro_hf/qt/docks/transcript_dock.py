@@ -80,9 +80,13 @@ class TranscriptDock(QDockWidget):
         self.variant_label = QLabel("Variant:")
         self.variant_combo = QComboBox()
         self.variant_combo.setMinimumWidth(100)
+        self.compare_variants_btn = QPushButton("Compare…")
+        self.compare_variants_btn.setToolTip("Render the current clip with each saved voice variant.")
+        self.compare_variants_btn.clicked.connect(self._compare_variants)
         header.addSpacing(8)
         header.addWidget(self.variant_label)
         header.addWidget(self.variant_combo, 1)
+        header.addWidget(self.compare_variants_btn)
         header.addStretch(1)
         layout.addLayout(header)
 
@@ -201,6 +205,7 @@ class TranscriptDock(QDockWidget):
         self.variant_combo.setCurrentIndex(index if index >= 0 else 0)
         self.variant_label.setVisible(bool(variants))
         self.variant_combo.setVisible(bool(variants))
+        self.compare_variants_btn.setVisible(bool(variants))
 
     # -- header -> document ------------------------------------------------
 
@@ -241,6 +246,16 @@ class TranscriptDock(QDockWidget):
         if clip is None:
             return
         self.set_clip_variant(clip.id, self.variant_combo.itemData(index) or None)
+
+    def _compare_variants(self) -> None:
+        clip = self.editor.current_clip()
+        if clip is None:
+            return
+        from kokoro_hf.qt.variant_comparison import VariantComparisonDialog
+        dialog = VariantComparisonDialog(self.app, clip, self)
+        self._variant_dialog = dialog
+        dialog.finished.connect(lambda _result: setattr(self, "_variant_dialog", None))
+        dialog.open()
 
     def set_clip_variant(self, clip_id: str, variant) -> None:
         """Undoable `clip.overrides["variant"]`; None clears it. A variant

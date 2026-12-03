@@ -42,3 +42,10 @@ def test_lexicon_feeds_into_assembled_config(qt_app):
     qt_app.settings["lexicon"] = {"TTS": "Tee Tee Ess"}
     config = qt_app._assemble_config()
     assert config["lexicon"] == {"TTS": "Tee Tee Ess"}
+
+
+def test_lexicon_panel_exposes_selected_text_preview(qt_app, monkeypatch):
+    called = []
+    monkeypatch.setattr(qt_app, "preview_conversion", lambda: called.append(True))
+    qt_app.lexicon_dock.preview_btn.click()
+    assert called == [True]

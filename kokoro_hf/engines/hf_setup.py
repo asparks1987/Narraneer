@@ -1,6 +1,6 @@
-"""Provision and update user-owned private KokoroHF renderers."""
-from hashlib import sha1, sha256
+"""Provision and update user-owned private Narraneer renderers."""
 import json
+import hashlib
 import os
 import re
 import tempfile
@@ -11,17 +11,18 @@ import httpx
 import requests
 from huggingface_hub import CommitOperationAdd, HfApi
 from huggingface_hub.errors import RepositoryNotFoundError
+from kokoro_hf.network import prefer_ipv4
 
 
 HUB = "https://huggingface.co"
 TOKEN_SETTINGS = f"{HUB}/settings/tokens"
 ZEROGPU_ELIGIBILITY = f"{HUB}/docs/hub/spaces-zerogpu#using-and-hosting-zerogpu-spaces"
 BILLING_SETTINGS = f"{HUB}/settings/billing"
-SPACE_NAME = "kokorohf-render"
+SPACE_NAME = "narraneer-render"
+PREVIOUS_SPACE_NAME = "kokorohf-render"
 LEGACY_SPACE_NAME = "kokorogui-render"
 ZERO_GPU = "zero-a10g"
 WORKER_FILES = ("app.py", "audio8_worker.py", "README.md", "requirements.txt", "packages.txt")
-RUNTIME_FILES = tuple(name for name in WORKER_FILES if name != "README.md")
 DEPLOY_DIR = Path(__file__).resolve().parents[2] / "deploy"
 WORKER_DIR = DEPLOY_DIR / "space"
 STATE_PATH = Path("hf-renderer.json")
@@ -57,6 +58,15 @@ def save_state(**changes):
 
 def selected_repo():
     return load_state().get("repo") or None
+
+
+def _worker_fingerprint(worker_dir: Path) -> str:
+    """Stable content ID for the worker files deployed to a Space."""
+    digest = hashlib.sha256()
+    for name in WORKER_FILES:
+        digest.update(name.encode("utf-8"))
+        digest.update((worker_dir / name).read_bytes())
+    return digest.hexdigest()
 
 
 def _validated_name(value):
@@ -108,83 +118,54 @@ def create_renderer_space(api, repo, token, new_hardware):
 
 
 def _request(call, cancel):
-    for attempt in range(5):
+    # Space creation and first boot can briefly reset HTTPS connections while
+    # the runtime is being assigned. Retry through that window before asking
+    # the user to start setup again.
+    delays = (1, 2, 4, 8, 15, 30)
+    for attempt in range(len(delays) + 1):
         if cancel.is_set():
             raise SetupError("Hugging Face setup paused. Open setup to continue.")
         try:
             return call()
-        except (requests.ConnectionError, requests.Timeout, httpx.TransportError):
-            if attempt == 4:
+        except RepositoryNotFoundError:
+            # This is a normal branch for first-time Space provisioning, not
+            # a transport failure.  RepositoryNotFoundError derives from
+            # requests.HTTPError -> OSError, so it must be excluded before
+            # the broad network retry tuple below.
+            raise
+        except (requests.ConnectionError, requests.Timeout, httpx.TransportError, OSError):
+            if attempt == len(delays):
                 raise SetupError("Could not reach Hugging Face. Check the network and retry.") from None
-            cancel.wait(1)
+            cancel.wait(delays[attempt])
 
 
-def _git_blob_id(content):
-    return sha1(f"blob {len(content)}\0".encode() + content).hexdigest()
+def check_connection(token, name, cancel, status):
+    """Check Hub access and Space metadata without mutating either resource.
 
-
-def sync_renderer(repo, token, cancel, status, *, api=None):
-    """Update a recognized renderer and return the expected running fingerprint."""
-    api = api or HfApi(endpoint=HUB, token=token)
-    for attempt in range(3):
-        info = _request(lambda: api.space_info(repo, token=token, timeout=12, files_metadata=True), cancel)
-        if info.private is not True or info.sdk != "gradio" or not info.sha:
-            return None
-        runtime = info.runtime or _request(lambda: api.get_space_runtime(repo, token=token), cancel)
-        if not runtime.hardware or runtime.requested_hardware not in (None, runtime.hardware):
-            return None
-        worker_dir = DEPLOY_DIR / "zerogpu" if runtime.hardware == ZERO_GPU else WORKER_DIR
-        files = {name: (worker_dir / name).read_bytes().replace(b"\r\n", b"\n") for name in RUNTIME_FILES}
-        remote = {item.rfilename: item for item in info.siblings or []}
-        if not set(WORKER_FILES).issubset(remote):
-            return None
-        changed = {
-            name: content for name, content in files.items()
-            if remote[name].blob_id not in (_git_blob_id(content), _git_blob_id(content.replace(b"\n", b"\r\n")))
-        }
-        fingerprint = sha256(b"\0".join(files.values())).hexdigest()
-        if not changed:
-            return fingerprint
-
-        def read_remote(name):
-            path = _request(lambda: api.hf_hub_download(
-                repo, name, repo_type="space", revision=info.sha, token=token, etag_timeout=12,
-            ), cancel)
-            return Path(path).read_bytes()
-
-        readme = read_remote("README.md")
-        if not re.search(rb"^title: Kokoro(?:HF|GUI) Render\s*$", readme, re.MULTILINE):
-            return None
-        worker = read_remote("audio8_worker.py")
-        if b"def add_audio8_endpoints(" not in worker or b'api_name="audio8_status"' not in worker:
-            return None
-        version_pattern = rb"^(PROTOCOL|DEPLOYMENT_REVISION) = (\d+)\s*$"
-        remote_versions = dict(re.findall(version_pattern, worker, re.MULTILINE))
-        local_versions = dict(re.findall(version_pattern, files["audio8_worker.py"], re.MULTILINE))
-        if any(int(value) > int(local_versions[key]) for key, value in remote_versions.items()):
-            return None
-
-        status("Updating the Hugging Face renderer…")
-        if cancel.is_set():
-            raise SetupError("Hugging Face renderer update cancelled.")
-        try:
-            api.create_commit(
-                repo_id=repo, repo_type="space", token=token, parent_commit=info.sha,
-                operations=[CommitOperationAdd(path_in_repo=name, path_or_fileobj=content)
-                            for name, content in changed.items()],
-                commit_message="Update KokoroHF render worker",
-            )
-        except Exception as error:
-            code = _http_status(error)
-            if code in (409, 412) and attempt < 2:
-                continue
-            if code in (401, 403):
-                raise SetupError(
-                    "Updating the Space requires a Hugging Face token with write access. Reconnect with a write token.",
-                    link=TOKEN_SETTINGS,
-                ) from None
-            raise SetupError("Could not update the Space. Check its repository and retry.") from None
-        return fingerprint
+    This deliberately does not call the renderer health endpoint: the action
+    is a network diagnostic, not a synthesis request.  It distinguishes a
+    reachable Hub, an inaccessible/missing Space, and a Space that is still
+    starting while using the same IPv4/HTTPS policy and retry behavior as
+    provisioning.
+    """
+    prefer_ipv4()
+    name = _validated_name(name)
+    api = HfApi(endpoint=HUB, token=token)
+    status("Testing Hugging Face over IPv4/HTTPS…")
+    identity = _request(lambda: api.whoami(token=token), cancel)
+    owner = identity["name"]
+    repo = f"{owner}/{name}"
+    try:
+        info = _request(lambda: api.space_info(repo, token=token, timeout=12), cancel)
+    except RepositoryNotFoundError:
+        return owner, repo, "NOT_FOUND", None
+    if info.private is not True:
+        return owner, repo, "NOT_PRIVATE", None
+    if info.sdk != "gradio":
+        return owner, repo, "NOT_GRADIO", None
+    runtime = info.runtime or _request(lambda: api.get_space_runtime(repo, token=token), cancel)
+    hardware = runtime.requested_hardware or runtime.hardware
+    return owner, repo, runtime.stage or "UNKNOWN", hardware
 
 
 def _probe(repo, token, cancel):
@@ -196,9 +177,10 @@ def _probe(repo, token, cancel):
 
 def provision(token, name, cancel, status, *, new_hardware=ZERO_GPU, api=None, probe=_probe, timeout=1800):
     """Create or resume only the Space this app created, or reuse a healthy one."""
+    prefer_ipv4()
     name = _validated_name(name)
     api = api or HfApi(endpoint=HUB, token=token)
-    status("Checking your Hugging Face account…")
+    status("Checking your Hugging Face account over IPv4/HTTPS…")
     try:
         identity = _request(lambda: api.whoami(token=token), cancel)
         owner = identity["name"]
@@ -207,7 +189,9 @@ def provision(token, name, cancel, status, *, new_hardware=ZERO_GPU, api=None, p
     except Exception:
         raise SetupError("Hugging Face rejected the token. Check it and try again.", link=TOKEN_SETTINGS) from None
     repo = f"{owner}/{name}"
-    pending = load_state().get("pending") == repo
+    saved_state = load_state()
+    pending = saved_state.get("pending") == repo
+    managed = saved_state.get("repo") == repo
     try:
         info = _request(lambda: api.space_info(repo, token=token, timeout=12), cancel)
     except RepositoryNotFoundError:
@@ -235,21 +219,29 @@ def provision(token, name, cancel, status, *, new_hardware=ZERO_GPU, api=None, p
     if not hardware or (pending and new_hardware is None and hardware.startswith("cpu-")):
         raise SetupError(f"Select Nvidia T4 or another GPU tier in the hardware settings for {repo}, then retry setup.",
                          link=f"{HUB}/spaces/{repo}/settings")
-    if pending:
-        worker_dir = DEPLOY_DIR / "zerogpu" if hardware == ZERO_GPU else WORKER_DIR
+    worker_dir = DEPLOY_DIR / "zerogpu" if hardware == ZERO_GPU else WORKER_DIR
+    worker_fingerprint = _worker_fingerprint(worker_dir)
+    if pending or managed:
         names = {item.rfilename for item in info.siblings or []}
-        if names <= {"README.md", ".gitattributes"}:
-            status("Uploading the KokoroHF render worker…")
+        if names - {*WORKER_FILES, ".gitattributes"}:
+            raise SetupError("This Space contains other files. Choose a different Space name.")
+        has_worker = set(WORKER_FILES).issubset(names)
+        needs_upload = pending and names <= {"README.md", ".gitattributes"}
+        needs_upload = needs_upload or (managed and saved_state.get("worker_fingerprint") != worker_fingerprint)
+        if needs_upload:
+            status("Updating the Narraneer render worker…" if has_worker else "Uploading the Narraneer render worker…")
             if cancel.is_set():
                 raise SetupError("Hugging Face setup paused. Open setup to continue.")
             try:
                 api.create_commit(repo_id=repo, repo_type="space", token=token, parent_commit=info.sha,
                                   operations=[CommitOperationAdd(path_in_repo=name, path_or_fileobj=worker_dir / name)
                                               for name in WORKER_FILES],
-                                  commit_message="Install KokoroHF dedicated GPU renderer")
+                                  commit_message="Update Narraneer Audio8 render worker")
             except Exception:
                 raise SetupError("Could not upload the renderer. Check token write permissions and retry.") from None
-        elif not set(WORKER_FILES).issubset(names) or names - {*WORKER_FILES, ".gitattributes"}:
+            save_state(pending=repo, worker_fingerprint=worker_fingerprint)
+            pending = True
+        elif not has_worker:
             raise SetupError("This Space contains other files. Choose a different Space name.")
 
     deadline = time.monotonic() + timeout
@@ -269,6 +261,7 @@ def provision(token, name, cancel, status, *, new_hardware=ZERO_GPU, api=None, p
                         "This Space did not pass the Audio8 health check. Check its status or choose another name."
                     ) from None
             else:
+                save_state(repo=repo, pending=None, worker_fingerprint=worker_fingerprint)
                 return owner, repo
         else:
             status("Waiting for Hugging Face to build the renderer…")

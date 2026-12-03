@@ -45,9 +45,9 @@ def test_save_settings_persists_fx_state(qt_app):
     assert data["gain_db"] == 6.5
 
 
-def test_save_settings_stores_active_workspace_layout(qt_app):
+def test_save_settings_stores_arrangement_layout(qt_app):
     qt_app.save_settings()
-    entry = qt_app.settings["workspaces"][qt_app.settings["active_workspace"]]
+    entry = qt_app.settings["workspaces"]["Arrangement"]
     assert entry["state"]
     assert entry["geometry"]
 
@@ -106,6 +106,15 @@ def test_migration_keeps_a_value_an_engine_already_has():
     settings = {"lang_code": "a", "engines": {"kokoro": {"lang_code": "j"}}}
     qt_settings.migrate_engine_settings(settings, engine_ids=["kokoro"])
     assert settings["engines"]["kokoro"] == {"lang_code": "j"}
+
+
+def test_audio8_space_batch_migrates_old_default_once():
+    settings = {"engines": {"audio8": {"space_batch_size": 1}}}
+    qt_settings.migrate_engine_settings(settings, engine_ids=["audio8"])
+    assert settings["engines"]["audio8"]["space_batch_size"] == 128
+    settings["engines"]["audio8"]["space_batch_size"] = 1
+    qt_settings.migrate_engine_settings(settings, engine_ids=["audio8"])
+    assert settings["engines"]["audio8"]["space_batch_size"] == 1
 
 
 def test_an_old_config_opens_with_its_language_on_kokoro(tmp_path, monkeypatch, qtbot):

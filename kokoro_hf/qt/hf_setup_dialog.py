@@ -13,6 +13,7 @@ from kokoro_hf.engines import hf_credentials, hf_setup
 
 class HuggingFaceSetupDialog(QDialog):
     status_changed = Signal(str)
+    connection_tested = Signal(str)
     finished_setup = Signal(str, str, str)
     setup_failed = Signal(str, str)
 
@@ -70,12 +71,16 @@ class HuggingFaceSetupDialog(QDialog):
         self.skip = QPushButton("Skip for now")
         self.skip.clicked.connect(self.reject)
         buttons.addWidget(self.skip)
+        self.test_button = QPushButton("Test connection")
+        self.test_button.clicked.connect(self._test_connection)
+        buttons.addWidget(self.test_button)
         self.connect_button = QPushButton("Set up Space")
         self.connect_button.setDefault(True)
         self.connect_button.clicked.connect(self._start)
         buttons.addWidget(self.connect_button)
         layout.addLayout(buttons)
         self.status_changed.connect(self.status.setText)
+        self.connection_tested.connect(self._test_complete)
         self.finished_setup.connect(self._complete)
         self.setup_failed.connect(self._failed)
         self.finished.connect(lambda _result: self._cancel.set())
@@ -110,9 +115,57 @@ class HuggingFaceSetupDialog(QDialog):
 
         threading.Thread(target=work, name="hugging-face-setup", daemon=True).start()
 
+    def _test_connection(self):
+        if self._running:
+            return
+        self.setup_link.hide()
+        token = self.token.text().strip() or self._saved
+        if not token or not re.fullmatch(r"hf_[A-Za-z0-9]{10,500}", token):
+            self.status.setText("Paste a valid Hugging Face access token to test the connection.")
+            return
+        name = self.space.text().strip()
+        self._cancel.clear()
+        self._running = True
+        self._set_fields_enabled(False)
+        self.skip.setText("Cancel test")
+
+        def work():
+            try:
+                owner, repo, stage, hardware = hf_setup.check_connection(
+                    token, name, self._cancel, self.status_changed.emit,
+                )
+                if self._cancel.is_set():
+                    return
+                if stage == "NOT_FOUND":
+                    message = f"Hub connection succeeded as {owner}, but {repo} was not found."
+                elif stage == "NOT_PRIVATE":
+                    message = f"Hub connection succeeded, but {repo} is not private."
+                elif stage == "NOT_GRADIO":
+                    message = f"Hub connection succeeded, but {repo} is not a Gradio Space."
+                else:
+                    message = f"Hugging Face connection succeeded: {repo} is {stage} on {hardware or 'unknown hardware'}."
+                self.connection_tested.emit(message)
+            except hf_setup.SetupError as error:
+                if not self._cancel.is_set():
+                    self.setup_failed.emit(str(error), error.link)
+            except Exception:
+                if not self._cancel.is_set():
+                    self.setup_failed.emit("Connection test failed. Check your network and token, then try again.", "")
+
+        threading.Thread(target=work, name="hugging-face-connection-test", daemon=True).start()
+
     def _set_fields_enabled(self, enabled):
-        for widget in (self.token, self.space, self.hardware, self.connect_button, self.disconnect_button):
+        for widget in (self.token, self.space, self.hardware, self.test_button,
+                       self.connect_button, self.disconnect_button):
             widget.setEnabled(enabled)
+
+    def _test_complete(self, message):
+        if self._cancel.is_set():
+            return
+        self._running = False
+        self._set_fields_enabled(True)
+        self.skip.setText("Skip for now")
+        self.status.setText(message)
 
     def _complete(self, owner, repo, token):
         if self._cancel.is_set():

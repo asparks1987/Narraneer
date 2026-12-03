@@ -3,17 +3,17 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>KokoroHF settings reference · TTS editor manual</title>
-<meta name="description" content="Every setting in the KokoroHF text to speech editor and what it does: project, clip and character scopes, the timeline and mixer, export, characters, audio FX, voice mixing and voice cloning." />
+<title>Narraneer settings reference · TTS editor manual</title>
+<meta name="description" content="Every setting in the Narraneer text to speech editor and what it does: project, clip and character scopes, the timeline and mixer, export, characters, audio FX, voice mixing and voice cloning." />
 <meta name="robots" content="index, follow, max-image-preview:large" />
-<link rel="canonical" href="https://asparks1987.github.io/KokoroHF/settings.html" />
+<link rel="canonical" href="https://asparks1987.github.io/Narraneer/settings.html" />
 <meta name="theme-color" content="#1e1f22" />
-<meta property="og:site_name" content="KokoroHF" />
-<meta property="og:title" content="KokoroHF settings reference · TTS editor manual" />
-<meta property="og:description" content="Every setting in the KokoroHF text to speech editor and what it does: project, clip and character scopes, the timeline and mixer, export, characters, audio FX, voice mixing and voice cloning." />
+<meta property="og:site_name" content="Narraneer" />
+<meta property="og:title" content="Narraneer settings reference · TTS editor manual" />
+<meta property="og:description" content="Every setting in the Narraneer text to speech editor and what it does: project, clip and character scopes, the timeline and mixer, export, characters, audio FX, voice mixing and voice cloning." />
 <meta property="og:type" content="article" />
-<meta property="og:url" content="https://asparks1987.github.io/KokoroHF/settings.html" />
-<meta property="og:image" content="https://asparks1987.github.io/KokoroHF/assets/shell_dark.png" />
+<meta property="og:url" content="https://asparks1987.github.io/Narraneer/settings.html" />
+<meta property="og:image" content="https://asparks1987.github.io/Narraneer/assets/shell_dark.png" />
 <meta name="twitter:card" content="summary_large_image" />
 <script type="application/ld+json">
 {
@@ -23,14 +23,14 @@
     {
       "@type": "ListItem",
       "position": 1,
-      "name": "KokoroHF",
-      "item": "https://asparks1987.github.io/KokoroHF/"
+      "name": "Narraneer",
+      "item": "https://asparks1987.github.io/Narraneer/"
     },
     {
       "@type": "ListItem",
       "position": 2,
       "name": "Settings reference",
-      "item": "https://asparks1987.github.io/KokoroHF/settings.html"
+      "item": "https://asparks1987.github.io/Narraneer/settings.html"
     }
   ]
 }
@@ -53,7 +53,7 @@
         <g fill="var(--c2)"><rect x="12" y="41" width="4" height="8" rx="2"/><rect x="19" y="36" width="4" height="18" rx="2"/><rect x="26" y="39" width="4" height="12" rx="2"/></g>
         <g fill="var(--c3)"><rect x="33" y="34" width="4" height="22" rx="2"/><rect x="40" y="39" width="4" height="12" rx="2"/><rect x="47" y="42" width="4" height="6" rx="2"/></g>
       </svg>
-      <span class="brand-word">KokoroHF<span class="ver">TBAW · 4.0 beta</span></span>
+      <span class="brand-word">Narraneer<span class="ver">TBAW · 4.0 beta</span></span>
     </a>
     <div class="navlinks">
       <a href="index.html#workflows">Workflows</a>
@@ -71,7 +71,7 @@
       <button class="icon-btn menu-btn" id="menuToggle" aria-label="Open menu" aria-expanded="false">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
       </button>
-      <a class="btn btn-primary" href="https://github.com/asparks1987/KokoroHF" target="_blank" rel="noopener">GitHub</a>
+      <a class="btn btn-primary" href="https://github.com/asparks1987/Narraneer" target="_blank" rel="noopener">GitHub</a>
     </div>
   </nav>
 </header>
@@ -114,7 +114,7 @@
         <p><strong>Options &gt; Settings&hellip;</strong> (Ctrl+,) opens the <a class="link" href="#settings-window">Settings window</a>: everything about the program and the project, as opposed to a voice. The Settings tab keeps only what a voice sounds like.</p>
         <p><strong>Each character picks its engine</strong>, in the Settings tab's Engine row or in Edit &gt; Characters, so one project can mix Kokoro and Audio8 voices; every engine a character uses stays loaded. The selected clip's character (or the first character, with nothing selected) decides what the Settings tab's fields look like and which editor the Voices tab opens on (Mixing for Kokoro, References for Audio8); the Voices tab's own Engine box opens another engine's editor without changing a character. Everything below is written per-engine where the two differ.</p>
         <p>Language, the default voice, an engine's own Model fields and its Parallel threads are kept per engine, so a Kokoro and an Audio8 character each generate with their own. An engine this install doesn't have shows as "(not installed)": its characters keep it, their clips play and don't generate. Without the <code>kokoro</code> package the app runs Audio8 and Dummy.</p>
-        <p><strong>Options &gt; Device</strong> picks CPU / CUDA / Auto for the Kokoro pipeline (the CUDA entry is greyed out when torch reports no device) and re-initializes the engine. <strong>Options &gt; Theme</strong> switches between the dark (default) and light palettes. The checkable entries under them are whether copying text carries its character and FX along, whether a paste splits off its own run, the <a class="link" href="#transcript">Transcript details</a> submenu, and <a class="link" href="#jit">JIT streaming</a> for projects with no clips. The welcome dialog's "Show at startup" box is the one launch setting that isn't here; it lives on the dialog itself (File &gt; Welcome…).</p>
+        <p><strong>Options &gt; Device</strong> selects CPU, Auto, or CUDA for local rendering. If CUDA is unavailable in the installed Windows app, choose Set up NVIDIA GPU. See the <a href="install.html#cuda">GPU setup guide</a>. <strong>Options &gt; Theme</strong> switches between the dark (default) and light palettes. The checkable entries under them are whether copying text carries its character and FX along, whether a paste splits off its own run, the <a class="link" href="#transcript">Transcript details</a> submenu, and <a class="link" href="#jit">JIT streaming</a> for projects with no clips. The welcome dialog's "Show at startup" box is the one launch setting that isn't here; it lives on the dialog itself (File &gt; Welcome…).</p>
       </div>
     </div>
   </section>
@@ -225,9 +225,16 @@
           <tbody>
             <tr><td>Parallel threads <span class="engine-note">per engine</span></td><td>Kokoro: 1-32. Each thread runs its own pipeline, so more threads generate more pieces at once. Audio8: up to the machine's logical CPU count for queueing, preprocessing, file I/O and post-processing.</td></tr>
             <tr><td>Concurrent GPU jobs <span class="engine-note">Audio8 only</span></td><td>Uses 1-4 independent CUDA model replicas so compatible Audio8 jobs can run concurrently without sharing the model's mutable generation cache. More replicas use more VRAM.</td></tr>
-            <tr><td>GPU batch size <span class="engine-note">Audio8 only</span></td><td>Generates this many compatible pieces in one model call. Batching can improve GPU utilization without changing the model or sampling settings, but increases temporary VRAM use. The default is 1 because single-item Flash/Efficient Attention is faster on some consumer GPUs; benchmark higher values before using them for a long book.</td></tr>
-            <tr><td>Render location <span class="engine-note">Audio8 only</span></td><td>Local uses the configured device. Hugging Face Space sends segment text and the saved reference WAV and transcript to the private Space configured under <strong>Options → Hugging Face Space</strong>. The default Space name is <code>kokorohf-render</code>.</td></tr>
-            <tr><td>Space batch size <span class="engine-note">Audio8 only</span></td><td>Groups up to 128 compatible pieces per request (default 1), subject to the limit advertised by the Space. Dedicated workers default to 16. Set the <code>KOKOROHF_MAX_BATCH</code> Space variable and restart the worker to allow larger batches. Lower this setting if the GPU runs out of memory. Retry interrupted jobs to reuse completed segments.</td></tr>
+            <tr><td>GPU batch size <span class="engine-note">Audio8 only</span></td><td>0 (Auto) selects a batch size from the detected CUDA memory: 4 on an 8 GB card. Compatible timeline clips can share one model call. Set 1 for single clip generation or choose 2–8 manually. Larger batches use more temporary VRAM; the app retries smaller groups if a batch runs out of memory.</td></tr>
+            <tr><td>Fast CUDA Matmul <span class="engine-note">Audio8 only</span></td><td>Uses accelerated float32 matrix operations on supported Nvidia GPUs. This improves throughput on an RTX 5050 while keeping the model weights and sampling settings the same. Turn it off for full float32 matrix precision if you want to compare exact output.</td></tr>
+            <tr><td>Voice reference quality</td><td>Use <b>Check audio quality</b> in the Voice Reference dock before saving. Narraneer reports clipping, low level, excessive silence, and likely steady background noise without changing the original WAV. Warnings can be reviewed and explicitly accepted.</td></tr>
+            <tr><td>Scan audio</td><td>The Timeline action scans generated segment files for the same defects and unreadable audio, reports the affected clip text, and leaves the existing clip status and notes available for your review decision.</td></tr>
+            <tr><td>Verify speech</td><td>The Timeline action runs the selected local ASR engine over rendered speech and compares it with the exact lexicon-resolved text sent to TTS. It ignores case and punctuation, then reports likely omissions, repetitions, or unrelated speech as advisory findings; it never blocks export automatically.</td></tr>
+            <tr><td>Regenerate selection…</td><td>Right-click a selection inside one generated transcript clip to audition just that passage. Apply the repair to split it into a new middle clip and regenerate only that clip; surrounding takes are preserved until you choose to undo.</td></tr>
+            <tr><td>Review inbox</td><td>Opens the persisted review queue for unapproved clips, clips marked Needs rewrite, clips with notes, and audio-scan findings. Select an issue, jump to it, approve it, dismiss it, or retry generation.</td></tr>
+            <tr><td>Export format</td><td>WAV, MP3, FLAC, and Ogg are available directly. M4B creates an AAC audiobook container with chapter marks from the arrangement and requires FFmpeg on PATH. If FFmpeg is unavailable, the export reports the installation requirement without replacing an existing output.</td></tr>
+            <tr><td>Render location <span class="engine-note">Audio8 only</span></td><td>Local uses the configured device. Hugging Face Space sends segment text and the saved reference WAV and transcript to the private Space configured under <strong>Options → Hugging Face Space</strong>. The default Space name is <code>narraneer-render</code>.</td></tr>
+            <tr><td>Space batch size <span class="engine-note">Audio8 only</span></td><td>Requests up to 128 compatible pieces by default, subject to the limit advertised by your Space. Dedicated workers also default to 128 and split oversized batches automatically when GPU memory is full. Set <code>NARRANEER_MAX_BATCH</code> in the Space variables to choose a limit from 1 to 512. ZeroGPU keeps its separate 16-segment limit.</td></tr>
             <tr><td>Enable segment cache</td><td>For whole-document and JIT generation: keeps each generated piece under <code>cache/</code>, keyed by a hash of what produced it, so a re-run with the same text and settings skips it. Clips don't need it: each clip's audio is written once into the project, under a name made from the same hash.</td></tr>
             <tr><td>Cache reference encoding <span class="engine-note">Audio8 only</span></td><td>A second, separate cache that stores the model's encoded reference audio, keyed by the reference file's contents. Repeated segments against the same Reference skip re-running the audio encoder, independent of the segment cache above.</td></tr>
           </tbody>
@@ -311,6 +318,12 @@
             <tr><td>Overlap warning</td><td>Two clips that overlap on the same track get a red border.</td></tr>
             <tr><td>A clip with a target</td><td>Its slot (Target (s) in the Settings tab) is drawn as a bracket from the clip's start, which may reach past the block, and its label gives the clip's length as a percentage of the target. Over 103% the clip is tinted amber, over 115% red.</td></tr>
             <tr><td>Right-click a clip &gt; Fit to slot</td><td>Shown for a clip with a target. Changes the clip until it's within 3% of the target, as one undo step. Kokoro regenerates it at a new speed, from 0.7x to 1.6x, up to three times. Audio8 has no speed control, so its playback is time-stretched instead, between 0.87x and 1.15x, without changing the pitch. A line still too long at 1.6x or 1.15x is set to Needs rewrite. Clips placed after it ripple as they do after a regenerate.</td></tr>
+            <tr><td>Right-click a clip &gt; Delete</td><td><strong>Delete clip</strong> removes the clip and lets following text close the gap. <strong>Delete with timing &gt; Keep timing</strong> removes the clip but stores an explicit gap before the following clip so its current timeline position is preserved. Both are undoable.</td></tr>
+            <tr><td>Right-click a clip &gt; Skip reading</td><td>Keep the passage visible in the manuscript and timeline while omitting its audio from playback and export. The clip is labeled <strong>[Skipped]</strong>; toggle the action again to restore it. The change is undoable.</td></tr>
+            <tr><td>Transcript &gt; Variant &gt; Compare…</td><td>When the character has saved Audio8 variants, render the current clip with each reference and play each result independently. Comparison does not change the clip's selected variant.</td></tr>
+            <tr><td>Workspace &gt; Book &gt; Export chapters</td><td>Exports selected chapters, or all chapters when none are selected, as individually named files using the current Export settings. Chapters are rendered in the background and retain their source order.</td></tr>
+            <tr><td>Voices &gt; Clean up…</td><td>Preview and optionally accept a conservative copy with rumble reduction, selectable 50/60 Hz hum filtering, and endpoint silence trimming. The source WAV is preserved.</td></tr>
+            <tr><td>Export &gt; Voice treatment</td><td><strong>Spoken-word clarity</strong> applies conservative rumble control and peak compression before optional loudness matching. <strong>Off</strong> leaves the waveform treatment unchanged.</td></tr>
             <tr><td>Fit all over slot</td><td>The button above the timeline, shown once any clip has a target. Fits every clip that runs more than 3% past its target.</td></tr>
             <tr><td>A music bed's block</td><td>A file added with File &gt; Import Audio&hellip;, on the Music track. Drag its left or right edge to trim the file; the audio stays where it was on the timeline. Right-click: Play, Loop (repeat the trimmed part; the right edge then sets how long it runs), Reset trim, Unpin from timeline, Lock in time, Remove. A bed has no Generate, Take or Align words.</td></tr>
             <tr><td>A subproject's block</td><td>A folder glyph and its title. It plays the subproject's exported mix, hatched while that's stale and crossed out when the subproject can't be opened. Click it: the transcript, Settings and Audio FX tabs show the subproject ("Subproject: …" at the top, Back returns). Double-click it (or its line in the transcript) to enter it: the timeline shows it and a breadcrumb above goes back up. Right-click: Enter, Generate and render, Detach to file… / Embed, Relink…, Remove.</td></tr>
@@ -335,6 +348,7 @@
           <thead><tr><th>Control</th><th>What it does</th></tr></thead>
           <tbody>
             <tr><td>Play / Pause / Stop</td><td>Plays the whole timeline through one stereo <code>sounddevice</code> output stream that mixes every clip at its timeline position with its track's fader, pan and automation and its own fades (overlaps are a plain sum, clipped to full scale). Position comes from the audio callback's frame counter, so the playhead is sample accurate. Space toggles playback anywhere except inside the text editor; Ctrl+Space toggles everywhere.</td></tr>
+            <tr><td>Proof listening</td><td><strong>−5s</strong> rewinds without changing the play/pause state. The speed menu uses pitch-preserving time stretching for 0.75×–1.5× audition speeds; it never changes rendered files. <strong>Selection</strong> plays the selected text or clips with a 250 ms pre-roll and stops at the selection's end.</td></tr>
             <tr><td>Playhead</td><td>A line across every lane plus a marker on the ruler. The transcript highlights the clip being played and scrolls to it without moving your caret. A clip that finishes generating mid-playback becomes audible without stopping.</td></tr>
             <tr><td>Dub / Original / Both</td><td>What playback plays. Dub is the project as it exports. Original plays the source track's slice under each clip that has an Original (s) range, and nothing else. Both plays the two together, each 6 dB down. Switching mid-play keeps the position. Greyed out on Dub while the project has no source track. The choice isn't saved with the project, and export is always the dub.</td></tr>
             <tr><td>Loop</td><td>Wraps to the start instead of stopping at the end of the timeline. A loop region set on the ruler wraps inside that region instead.</td></tr>
@@ -350,7 +364,7 @@
   <section class="doc-section" id="video">
     <div class="wrap">
       <h2><span class="idx">Video tab</span>Reference video</h2>
-      <p class="dek">A tab beside Settings, for dubbing against picture. File &gt; Load Video&hellip; fills it; Workspace &gt; Simple hides it. The video plays muted: the transport is the only thing that makes sound, and the video never moves the transport.</p>
+      <p class="dek">A tab beside Settings, for dubbing against picture. File &gt; Load Video&hellip; fills it; Use Workspace &gt; Video to show or hide it. The video plays muted: the transport is the only thing that makes sound, and the video never moves the transport.</p>
       <div class="table-wrap reveal">
         <table class="ref">
           <caption>Video</caption>
@@ -377,7 +391,7 @@
             <tr><td>Name / Color</td><td>The name <code>[Name]:</code> tags match, and the tint its text and clips get. The color picker's presets are the eight default character colors.</td></tr>
             <tr><td>Engine</td><td>Kokoro or Audio8 (and any plugin engine). One project can mix both. The Settings and Voices tabs follow the selected clip's character. A new character gets the Settings tab's "Engine for new characters" (its Engine row with nothing selected). An engine that isn't installed shows as "(not installed)".</td></tr>
             <tr><td>Voice / FX</td><td>A Kokoro voice or Mix, or an Audio8 Reference; and the FX every clip of this character plays through unless it has its own.</td></tr>
-            <tr><td>Variants <span class="engine-note">Audio8</span></td><td>Named alternative References, such as "angry" or "whisper". The transcript's Variant box picks one per clip.</td></tr>
+            <tr><td>Variants <span class="engine-note">Audio8</span></td><td>Named alternative References, such as "angry" or "whisper". The transcript's Variant box picks one per clip. Replaced references retain stable versions; choose a Voice version to pin this character to a prior recording, or leave it at (current).</td></tr>
             <tr><td>Scope</td><td>Global lives in the character library (<code>characters/</code>), and every project that links it follows its voice, FX, color, engine and variants. Project belongs to the top-level project and is shared by its subprojects. Local belongs to this file only. A project always keeps its own copy, so it opens on a machine whose library lacks the character; the dialog then says "Library (not found here)".</td></tr>
             <tr><td>Promote to Library / Promote to Project</td><td>Turns a local character into a library entry, or, inside a subproject, shares it with the whole project.</td></tr>
             <tr><td>Rename in library</td><td>Each project keeps its own name for a library character. This copies this project's name to the library entry.</td></tr>
@@ -386,6 +400,7 @@
         </table>
       </div>
       <p class="dek" style="margin-top:1.2rem;"><strong>Undo and redo</strong> (Edit menu or the usual shortcuts) cover typing, character and FX assignments, clip moves, FX overrides, track controls, fades, takes, statuses, markers the Settings tab's clip fields and the Settings window's project values. Typing undoes like a text editor; everything else has its own history, and Undo reverts whichever happened last.</p>
+      <p class="dek" style="margin-top:1.2rem;"><strong>Create checkpoint...</strong> saves a named snapshot of the active project's transcript, clip settings, and take selections while reusing the existing audio assets. <strong>Restore checkpoint...</strong> replaces the active document as one undoable edit, so experiments can be reversed safely.</p>
     </div>
   </section>
 
@@ -427,15 +442,20 @@
           <thead><tr><th>Setting</th><th>What it does</th></tr></thead>
           <tbody>
             <tr><td>Output folder / Base filename</td><td>Where the exported file is written and what it's called. Remembered per project.</td></tr>
+            <tr><td>Book title / Author</td><td>Stored with the project and written as title, artist, and author metadata when exporting an M4B. Chapter titles still come from the arranged narration clips.</td></tr>
+            <tr><td>Match audiobook loudness</td><td>Optional conservative gain matching to −20 dBFS RMS with a −1 dB sampled peak ceiling. It preserves dynamics and is applied to the final export mix, not individual clips.</td></tr>
+            <tr><td>Delivery preset</td><td>Personal listening starts with MP3 and loudness matching; Lossless archive starts with FLAC and unmodified dynamics; Custom leaves the current choices alone. All fields remain editable.</td></tr>
             <tr><td>Project: bundle generated audio / Bundle audio format</td><td>Whether Save puts generated segments into the <code>.tbaw</code> (off gives a small file whose clips regenerate on open) and whether new segments are written as wav or flac. Remembered per project.</td></tr>
             <tr><td>Bundle the reference video in the project file</td><td>Off by default. On, Save stores the reference video under <code>video/</code> in the <code>.tbaw</code>, uncompressed; off keeps only its path. Opening the project where the video already is at that path doesn't extract the bundled copy. Save only reads a video you picked with Load Video on this machine; a project someone sent you keeps the copy it came with.</td></tr>
             <tr><td>Bundle imported audio in the project file</td><td>On by default. Music beds, the source track and imported recordings go under <code>audio/imported/</code> in the <code>.tbaw</code>. Off leaves them out; a copy opened elsewhere plays without them.</td></tr>
             <tr><td>Format</td><td>wav, mp3, flac or ogg.</td></tr>
             <tr><td>Channels</td><td>Stereo, or mono (the average of the two channels). Muted and soloed-out tracks are left out either way.</td></tr>
             <tr><td>Range</td><td>The whole project, the stretch between any two neighbouring markers, or the loop region.</td></tr>
+            <tr><td>Listening sample</td><td>Writes the selected range to its own filename and adds listening-sample metadata, so a preview can be delivered without replacing the main book export.</td></tr>
             <tr><td>Also write .srt</td><td>Subtitles timed from each clip's timeline start and duration, one row per generated clip. "One subtitle per word" writes a row per spoken word instead, from the stored word timings.</td></tr>
             <tr><td>Also write a cue sheet (.csv)</td><td>One row per clip: start, end (timecode when it's on), character, source text, text, status and note.</td></tr>
             <tr><td>Keep per-clip files</td><td>Writes each clip next to the exported file as <code>&lt;base&gt;_001_&lt;Character&gt;.&lt;ext&gt;</code>, numbered in timeline order.</td></tr>
+            <tr><td>Export complete</td><td>Shows the final duration, any skipped clips, and the written-file delivery check (duration, sample rate, channels, peak and readability), with an <strong>Open output folder</strong> action. Existing files remain untouched until the export has finished writing.</td></tr>
           </tbody>
         </table>
       </div>
@@ -447,7 +467,7 @@
       <h2><span class="idx">Workspace menu</span>Workspaces &amp; theme</h2>
       <div class="prose reveal">
         <p>Every panel is a dock. Drag one by its title to move it, drop it on another to stack them as tabs, or pull it out of the window to float it. Nothing about the layout is fixed.</p>
-        <p><strong>Workspace &gt; Advanced</strong> opens with the transcript and the Settings, Audio FX, Lexicon, Voices and Video tabs above the timeline and transport. <strong>Simple</strong> hides the timeline and the Video tab so the transcript gets the full height; the project and Generate behave the same. Each workspace remembers what you do to it and brings it back next time. <strong>Reset layout</strong> puts the active one back to its default. A project can also name the workspace it opens in.</p>
+        <p>Narraneer opens with the Arrangement layout, with the transport above a full-width timeline and the transcript and editing tabs below it. Use the <strong>Workspace</strong> checkboxes to show or hide individual panels, including the <strong>Book</strong> navigator. The Book panel lists chapter progress and duration; double-click a chapter to enter it, or use Rename, Readiness, Cast voice, and Move up/Move down. Readiness reports missing voices, stale clips, and unapproved work before export. Select multiple chapters to cast one root character across them; the affected clip count is previewed before changes are committed. Narraneer remembers your layout between sessions. <strong>Reset layout</strong> restores the default Arrangement layout.</p>
         <p><strong>Options &gt; Theme</strong> switches between dark (the default) and light. The gutter, timeline and ruler use the same palette as the rest of the window.</p>
       </div>
     </div>
@@ -529,7 +549,7 @@
           </tbody>
         </table>
       </div>
-      <p class="dek">Rules apply whichever character a line belongs to, whether it was assigned by hand or by a <a href="scripting.html" class="link">tag</a>. A character can't have its own rules.</p>
+      <p class="dek">Rules apply whichever character a line belongs to, whether it was assigned by hand or by a <a href="scripting.html" class="link">tag</a>. A character can't have its own rules. Select a word or phrase in the transcript, right-click, and choose <strong>Add pronunciation rule…</strong> to seed this tab before entering the spoken form; the same rule can then be auditioned by generating the selected clip.</p>
     </div>
   </section>
 
@@ -564,6 +584,8 @@
             <tr><td>Reference audio</td><td>Browse to a WAV file of the voice to clone.</td></tr>
             <tr><td>Transcript</td><td>What's actually said in that WAV, word for word. The cloning model uses this alongside the audio itself.</td></tr>
             <tr><td>Auto-transcribe</td><td>Runs the reference clip through the chosen ASR engine to pre-fill the transcript, in the background, so the app stays responsive. Whisper (the default, local, MIT) asks before its first download, about 1.6 GB, and offers another engine instead; <code>WHISPER_MODEL</code> in <code>.env</code> picks a smaller model. Audio8-ASR-0.1B is non-commercial; Vosk is offline and needs a model folder. Always worth proofreading the result before saving.</td></tr>
+            <tr><td>Audition text / Play original</td><td>Play the source WAV, then enter fresh text to check the reference beyond its original words.</td></tr>
+            <tr><td>Preview clone</td><td>After loading or saving a reference, renders the audition text through the selected Audio8 backend and plays it when complete. It uses the current local or Hugging Face rendering settings without changing the project.</td></tr>
             <tr><td>Save as / Saved references</td><td>Saves the WAV and transcript as a named pair, which then shows up in the Voice dropdown like any other voice.</td></tr>
           </tbody>
         </table>
@@ -596,7 +618,7 @@
       <h2><span class="idx">Options menu</span>Force refresh</h2>
       <div class="prose reveal">
         <p>The Transcript and Timeline panels remember what they worked out about each clip (whether it's stale, where it sits, how its audio is post-processed, its waveform) and only work it out again when something that clip depends on changes. Force refresh throws all of that away and rebuilds it from the project and the files on disk.</p>
-        <p>You shouldn't need it. It's there for a panel that looks out of date, and for files changed in another program while KokoroHF kept focus: a segment file deleted by hand is otherwise noticed when the window becomes active again, or after the next Generate, Open, Save or import.</p>
+        <p>You shouldn't need it. It's there for a panel that looks out of date, and for files changed in another program while Narraneer kept focus: a segment file deleted by hand is otherwise noticed when the window becomes active again, or after the next Generate, Open, Save or import.</p>
       </div>
     </div>
   </section>
@@ -614,7 +636,7 @@
         <g fill="var(--c2)"><rect x="12" y="41" width="4" height="8" rx="2"/><rect x="19" y="36" width="4" height="18" rx="2"/><rect x="26" y="39" width="4" height="12" rx="2"/></g>
         <g fill="var(--c3)"><rect x="33" y="34" width="4" height="22" rx="2"/><rect x="40" y="39" width="4" height="12" rx="2"/><rect x="47" y="42" width="4" height="6" rx="2"/></g>
       </svg>
-          <span class="brand-word">KokoroHF</span>
+          <span class="brand-word">Narraneer</span>
         </a>
         <p class="blurb">A text-based audio workflow. Write the transcript, cast the characters, and the audio follows the text. Not affiliated with the Kokoro or Audio8 model authors.</p>
       </div>
@@ -638,15 +660,15 @@
       <div>
         <h5>Project</h5>
         <ul>
-          <li><a href="https://github.com/asparks1987/KokoroHF" target="_blank" rel="noopener">GitHub</a></li>
-          <li><a href="https://github.com/asparks1987/KokoroHF/blob/main/README.md" target="_blank" rel="noopener">README</a></li>
-          <li><a href="https://github.com/asparks1987/KokoroHF/blob/main/LICENSE" target="_blank" rel="noopener">License</a></li>
-          <li><a href="https://github.com/asparks1987/KokoroHF/issues" target="_blank" rel="noopener">Issues</a></li>
+          <li><a href="https://github.com/asparks1987/Narraneer" target="_blank" rel="noopener">GitHub</a></li>
+          <li><a href="https://github.com/asparks1987/Narraneer/blob/main/README.md" target="_blank" rel="noopener">README</a></li>
+          <li><a href="https://github.com/asparks1987/Narraneer/blob/main/LICENSE" target="_blank" rel="noopener">License</a></li>
+          <li><a href="https://github.com/asparks1987/Narraneer/issues" target="_blank" rel="noopener">Issues</a></li>
         </ul>
       </div>
     </div>
     <div class="bottom">
-      <span>Apache-2.0 · KokoroHF 4.0 beta</span>
+      <span>Apache-2.0 · Narraneer 4.0 beta</span>
       <span>Kokoro by hexgrad · Audio8 models by Audio8 · Pedalboard by Spotify</span>
     </div>
   </div>

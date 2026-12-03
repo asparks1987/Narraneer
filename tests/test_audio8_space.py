@@ -27,7 +27,7 @@ def test_space_preflight_requires_private_supported_hardware(hardware):
     def get(url):
         return {"name": "me"} if url.endswith("/whoami-v2") else metadata
 
-    assert checked_space(get) == ("me/kokorohf-render", "https://me-kokorohf-render.hf.space")
+    assert checked_space(get) == ("me/narraneer-render", "https://me-kokorohf-render.hf.space")
     metadata["private"] = False
     with pytest.raises(Audio8SpaceError, match="private Gradio Space"):
         checked_space(get)
@@ -43,14 +43,10 @@ def test_space_negotiates_batch_limit_before_sending_requests(tmp_path, monkeypa
     sf.write(voice, np.ones(100, dtype=np.float32), 44100)
     monkeypatch.setattr(audio8_hf, "checked_space",
                         lambda *_: ("me/kokorohf-render", "https://me-kokorohf-render.hf.space"))
-    monkeypatch.setattr(audio8_hf.hf_setup, "sync_renderer", lambda *_: "new-build")
-    health = {"protocol": PROTOCOL, "model_revision": MODEL_REVISION, "sample_rate": 44100, "max_batch": limit}
-    builds = iter(["old-build", "new-build"])
+    health = {"protocol": PROTOCOL, "model_revision": MODEL_REVISION, "sample_rate": 44100,
+              "max_batch": limit, "deployment": "independently-deployed-worker"}
     monkeypatch.setattr(httpx, "post", lambda url, **_: httpx.Response(
-        200, request=httpx.Request("POST", url),
-        json={"data": [json.dumps({**health, "deployment": next(builds)})]}))
-    monkeypatch.setattr(httpx, "get", lambda url, **_: httpx.Response(
-        200, request=httpx.Request("GET", url), json={"stage": "BUILDING"}))
+        200, request=httpx.Request("POST", url), json={"data": [json.dumps(health)]}))
     monkeypatch.setattr(gradio_client, "Client", lambda *_, **__: SimpleNamespace(close=lambda: None))
     statuses, sent = [], []
     texts = [f"Segment {index}" for index in range(40)]
@@ -67,8 +63,16 @@ def test_space_negotiates_batch_limit_before_sending_requests(tmp_path, monkeypa
         assert list(run.render(texts, str(voice), "Reference transcript.", OPTIONS)) == texts
         assert run.batch_size == min(32, limit)
     assert [len(request) for request in sent] == expected_sizes
-    assert "restart" in statuses[0]
     assert ("limits batches" in statuses[-1]) is (limit < 32)
+
+
+def test_space_rejects_long_references_before_connecting(tmp_path, monkeypatch):
+    voice = tmp_path / "long.wav"
+    sf.write(voice, np.zeros(8000 * 31, dtype=np.float32), 8000)
+    with Audio8SpaceRun(threading.Event()) as run:
+        monkeypatch.setattr(run, "_connect", lambda: pytest.fail("connected before checking the reference"))
+        with pytest.raises(Audio8SpaceError, match="31.0 seconds"):
+            list(run.render(["Test."], str(voice), "Reference transcript.", OPTIONS))
 
 
 def test_space_coalesces_clips_and_checks_response(tmp_path, monkeypatch):
@@ -157,6 +161,47 @@ def test_interrupted_space_clip_resumes_without_loading_local_model(tmp_path, mo
         engine.worker.stop()
 
 
+def test_space_job_retries_temporary_failures(monkeypatch):
+    import httpx
+
+    delays, statuses = [], []
+    cancel = threading.Event()
+    monkeypatch.setattr(cancel, "wait", delays.append)
+    outcomes = iter([httpx.ReadTimeout("slow"), ValueError("Server stopped."), "rendered"])
+
+    def submit(*_):
+        outcome = next(outcomes)
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+    with Audio8SpaceRun(cancel, on_status=lambda message, _: statuses.append(message)) as run:
+        monkeypatch.setattr(run, "_submit_job", submit)
+        assert run._call("/audio8_render") == "rendered"
+    assert delays == [1, 2]
+    assert statuses[-1].startswith("Connected")
+
+
+@pytest.mark.parametrize("status,attempts", [(503, 7), (403, 1)])
+def test_space_job_distinguishes_temporary_http_errors(monkeypatch, status, attempts):
+    import httpx
+
+    calls = []
+    cancel = threading.Event()
+    monkeypatch.setattr(cancel, "wait", lambda _: False)
+
+    def submit(endpoint):
+        calls.append(endpoint)
+        httpx.Response(status, request=httpx.Request("POST", "https://test.hf.space")).raise_for_status()
+
+    with Audio8SpaceRun(cancel) as run:
+        monkeypatch.setattr(run, "_submit_job", submit)
+        error = Audio8SpaceError if status == 503 else httpx.HTTPStatusError
+        with pytest.raises(error):
+            run._call("/audio8_reference")
+    assert len(calls) == attempts
+
+
 def test_space_poll_cancels_pending_job():
     cancel = threading.Event()
     cancelled = []
@@ -188,7 +233,7 @@ def test_worker_gradio_contract(tmp_path, monkeypatch):
     import torch
     from gradio.state_holder import SessionState
 
-    monkeypatch.setenv("KOKOROHF_MAX_BATCH", "32")
+    monkeypatch.setenv("NARRANEER_MAX_BATCH", "32")
     worker = import_module("deploy.space.audio8_worker")
     monkeypatch.setenv("GRADIO_TEMP_DIR", str(tmp_path))
     monkeypatch.setattr(torch.cuda, "get_device_name", lambda: "test GPU")
@@ -218,6 +263,9 @@ def test_worker_gradio_contract(tmp_path, monkeypatch):
 
         def load_codec(self, **kwargs):
             pass
+
+        def modules(self):
+            return ()
 
         def encode_audio(self, audio, lengths):
             return torch.zeros((1, 10, 1), dtype=torch.long), torch.tensor([1])
@@ -270,6 +318,21 @@ def test_worker_gradio_contract(tmp_path, monkeypatch):
         larger_batch = [["Piece."] * 32, OPTIONS, ref_id, None]
         larger_result = await demo.process_api(functions["audio8_render"], larger_batch, state=state)
         assert len(larger_result["data"][1].model_dump()["items"]) == 32
+        original_generate = Model.generate
+
+        def oom_for_large_batches(self, **kwargs):
+            if kwargs["prefix_input_ids"].shape[0] > 2:
+                raise torch.cuda.OutOfMemoryError("synthetic VRAM limit")
+            return original_generate(self, **kwargs)
+
+        monkeypatch.setattr(Model, "generate", oom_for_large_batches)
+        split_result = await demo.process_api(
+            functions["audio8_render"], [["Piece."] * 4, OPTIONS, ref_id, None], state=state,
+        )
+        split_info = split_result["data"][1].model_dump()
+        assert len(split_info["items"]) == 4
+        assert split_info["gpu_batch_sizes"] == [2, 2]
+        monkeypatch.setattr(Model, "generate", original_generate)
         with pytest.raises(gr.Error, match="between 1 and 32"):
             await demo.process_api(functions["audio8_render"],
                                    [["Piece."] * 33, OPTIONS, ref_id, None], state=state)
@@ -278,6 +341,17 @@ def test_worker_gradio_contract(tmp_path, monkeypatch):
 
     asyncio.run(check())
 
+    # A default dedicated Space advertises 128, even when this test's first
+    # worker instance was explicitly limited to 32 through the old variable.
+    monkeypatch.delenv("NARRANEER_MAX_BATCH")
+    with gr.Blocks(analytics_enabled=False) as default_demo:
+        worker.add_audio8_endpoints()
+    default_status = next(fn.fn for fn in default_demo.fns.values() if fn.api_name == "audio8_status")
+    assert json.loads(default_status())["max_batch"] == 128
+    batch_sliders = [component for component in default_demo.get_config_file()["components"]
+                     if component["props"].get("label") == "Segments per GPU batch"]
+    assert len(batch_sliders) == 1 and batch_sliders[0]["props"]["value"] == 128
+
     from urllib.parse import quote
 
     from fastapi.testclient import TestClient
@@ -285,15 +359,29 @@ def test_worker_gradio_contract(tmp_path, monkeypatch):
 
     progress = []
     chapter = functions["audio8_chapter"].fn
-    args = (str(voice), "Synthetic voice.", "First paragraph.\nSecond paragraph.", 512, .8, .95, 50)
-    path = chapter(*args, progress=lambda value, **_: progress.append(value))
+    args = (str(voice), "Synthetic voice.", "First paragraph.\nSecond paragraph.", 1, 512, .8, .95, 50, True)
+    path, summary = chapter(*args, progress=lambda value, **_: progress.append(value))
+    assert "2 segments" in summary
     functions["audio8_chapter"].outputs[0].temp_files.add(path)
     with TestClient(App.create_app(demo)) as client:
         response = client.get(f"/gradio_api/file={quote(path, safe='')}")
     assert response.status_code == 200
     assert sf.info(BytesIO(response.content)).frames == 48
     assert progress == [(0, 2), (1, 2), 1]
-    assert calls["load"] == 1
+    assert calls["load"] == 2
+
+    def complete_batch(self, **kwargs):
+        calls["generate"] += 1
+        count = kwargs["prefix_input_ids"].shape[0]
+        return SimpleNamespace(codes=count, finished=torch.ones(count, dtype=torch.bool))
+
+    monkeypatch.setattr(Model, "generate", complete_batch)
+    before = calls["generate"]
+    grouped_args = args[:3] + (2,) + args[4:]
+    grouped_path, grouped_summary = chapter(*grouped_args, progress=lambda *_args, **_kwargs: None)
+    assert sf.info(grouped_path).frames == 48
+    assert "2 segments" in grouped_summary
+    assert calls["generate"] == before + 1
 
     def fail(*args, **kwargs):
         calls["generate"] += 1
@@ -301,6 +389,6 @@ def test_worker_gradio_contract(tmp_path, monkeypatch):
 
     monkeypatch.setattr(Model, "generate", fail)
     before = calls["generate"]
-    with pytest.raises(gr.Error, match="Chunk 1 of 2 failed"):
+    with pytest.raises(gr.Error, match="Segments 1–1 failed"):
         chapter(*args, progress=lambda *_args, **_kwargs: None)
-    assert calls["generate"] == before + 2
+    assert calls["generate"] == before + 1

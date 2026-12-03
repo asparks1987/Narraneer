@@ -83,6 +83,10 @@ class EngineRunner(
         self.worker = runtime.AsyncLoopThread()
         self.worker.start()
         self.cancel_event = threading.Event()
+        # Checked between clip jobs, never in the middle of a model call.
+        # This makes a paused render resumable without leaving a partial
+        # segment or an inconsistent cache entry.
+        self.pause_event = threading.Event()
         # The readiness token `load` returned (Kokoro's main KPipeline, which
         # voice mixing uses); falsy until the model has loaded.
         self.pipeline = None
@@ -159,3 +163,12 @@ class EngineRunner(
 
     def cancel(self):
         self.cancel_event.set()
+
+    def pause_render(self) -> None:
+        self.pause_event.set()
+
+    def resume_render(self) -> None:
+        self.pause_event.clear()
+
+    def is_render_paused(self) -> bool:
+        return self.pause_event.is_set()

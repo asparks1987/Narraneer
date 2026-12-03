@@ -110,6 +110,7 @@ def test_partial_batch_completion_populates_segments_for_succeeded_only_and_repo
     assert clip_a.segments[0].audio_path == "a.wav"
     assert clip_a.segments[0].cache_key == expected_hash_a
     assert clip_b.segments == []  # failed clip's segments left untouched
+    assert "[Render failed] boom" in clip_b.note
 
     assert "Generated 1 of 2 clips (1 failed)" in qt_app.transport_dock.status_text()
     assert "orange" in qt_app.transport_dock.progress_bar.styleSheet()
@@ -127,6 +128,8 @@ def test_total_batch_failure_uses_error_styling(qt_app):
 
     assert clip_a.segments == []
     assert clip_b.segments == []
+    assert "[Render failed] boom" in clip_a.note
+    assert "[Render failed] boom" in clip_b.note
     assert "#ff5555" in qt_app.transport_dock.progress_bar.styleSheet()
 
 

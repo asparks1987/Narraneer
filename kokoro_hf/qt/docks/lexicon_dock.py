@@ -29,6 +29,11 @@ class LexiconDock(QDockWidget):
         add_row.addWidget(add_btn)
         layout.addLayout(add_row)
 
+        self.preview_btn = QPushButton("Preview selected text")
+        self.preview_btn.setToolTip("Audition the selected manuscript text with the current pronunciation rules.")
+        self.preview_btn.clicked.connect(self.app.preview_conversion)
+        layout.addWidget(self.preview_btn)
+
         self.list_scroll = QScrollArea()
         self.list_scroll.setWidgetResizable(True)
         self._list_container = QWidget()

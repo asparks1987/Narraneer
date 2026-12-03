@@ -3,8 +3,10 @@
 into tmp_path; no engine, no Qt."""
 import numpy as np
 import soundfile as sf
+from pathlib import Path
 
 from kokoro_hf.daw.arrangement import compute_arrangement
+from kokoro_hf.daw import mixdown as mixdown_module
 from kokoro_hf.daw.mixdown import mixdown, write_srt
 from kokoro_hf.daw.models import Character, Clip, Document, Run, Segment, Track
 
@@ -189,6 +191,18 @@ def test_mixdown_honours_mute_and_solo(tmp_path):
     assert np.allclose(data[8000:], 0.5, atol=1e-3)
 
 
+def test_mixdown_skips_reading_without_collapsing_timeline(tmp_path):
+    doc, _a, b = _two_generated_clips(tmp_path)
+    b.skip_reading = True
+    result = mixdown(doc, str(tmp_path / "skip.wav"), fmt="wav", sample_rate=8000, channels=1)
+    data, _ = sf.read(str(tmp_path / "skip.wav"), dtype="float32")
+    assert result.duration_s == 1.5
+    assert len(data) == 12000
+    assert np.allclose(data[:8000], 0.25, atol=1e-3)
+    assert np.allclose(data[8000:], 0.0, atol=1e-3)
+    assert b.id not in result.skipped_clip_ids
+
+
 def test_mixdown_applies_clip_fades(tmp_path):
     doc, a, _b = _two_generated_clips(tmp_path)
     a.fade_in_s = 0.5
@@ -311,3 +325,48 @@ def test_srt_and_cue_sheet_leave_out_inline_markup(tmp_path):
     cues = open(write_cue_sheet(doc, arrangement, str(tmp_path / "a.csv")), encoding="utf-8").read()
     assert "\nHello there.\n" in srt and "[Alice" not in srt
     assert "Hello there." in cues and "[Alice" not in cues
+
+
+def test_m4b_export_uses_ffmpeg_and_writes_chapter_metadata(tmp_path, monkeypatch):
+    alice = Character.from_preset_dict("Alice", {})
+    track = Track(name="A", character_id=alice.id, order_index=0)
+    clip = Clip(character_id=alice.id, track_id=track.id,
+                segments=[Segment(order_index=0, duration=1.0,
+                                  audio_path=_wav(tmp_path / "a.wav", 0.25, 1.0))])
+    doc = _doc("Chapter one.", [(0, 12, clip)], characters=[alice], tracks=[track])
+    calls = []
+
+    def fake_ffmpeg(command, **kwargs):
+        metadata_index = [index for index, value in enumerate(command) if value == "-i"][1] + 1
+        calls.append((command, Path(command[metadata_index]).read_text(encoding="utf-8")))
+        Path(command[-1]).write_bytes(b"fake m4b")
+
+    monkeypatch.setattr(mixdown_module.subprocess, "run", fake_ffmpeg)
+    result = mixdown(doc, str(tmp_path / "book.m4b"), fmt="m4b", sample_rate=8000)
+    assert Path(result.audio_path).read_bytes() == b"fake m4b"
+    command, metadata = calls[0]
+    assert "ffmetadata" in command and "[CHAPTER]" in metadata
+    assert "title=Chapter one." in metadata
+
+
+def test_m4b_export_embeds_selected_artwork(tmp_path, monkeypatch):
+    alice = Character.from_preset_dict("Alice", {})
+    track = Track(name="A", character_id=alice.id, order_index=0)
+    clip = Clip(character_id=alice.id, track_id=track.id,
+                segments=[Segment(order_index=0, duration=1.0,
+                                  audio_path=_wav(tmp_path / "a.wav", 0.25, 1.0))])
+    doc = _doc("Chapter one.", [(0, 12, clip)], characters=[alice], tracks=[track])
+    cover = tmp_path / "cover.jpg"
+    cover.write_bytes(b"jpeg")
+    calls = []
+
+    def fake_ffmpeg(command, **kwargs):
+        calls.append(command)
+        Path(command[-1]).write_bytes(b"fake m4b")
+
+    monkeypatch.setattr(mixdown_module.subprocess, "run", fake_ffmpeg)
+    mixdown_module.mixdown(doc, str(tmp_path / "book.m4b"), fmt="m4b", sample_rate=8000,
+                           metadata={"artwork": str(cover)})
+    command = calls[0]
+    assert str(cover) in command
+    assert "attached_pic" in command

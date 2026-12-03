@@ -32,7 +32,7 @@ LIBRARY_DIR = "characters"
 
 # What resolution copies from an entry onto a linked record. Never `id`
 # (the document's own) and never `name` (renamed per project, WF12).
-RESOLVED_FIELDS = ("preset_data", "highlight_color", "backend_id", "variants")
+RESOLVED_FIELDS = ("preset_data", "highlight_color", "backend_id", "variants", "voice_version")
 
 # A `library_id` minted at project scope (NP3, phase 4): the character lives
 # in the top-level project's document, not in the global library, and its

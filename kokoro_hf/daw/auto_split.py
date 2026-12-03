@@ -39,6 +39,7 @@ from __future__ import annotations
 import re
 
 from kokoro_hf.engine.text_extraction import PAUSE_MARKER_PATTERN, find_character_fx_spans
+from kokoro_hf.engine import segmenting
 
 _PAUSE_MARKER = re.compile(PAUSE_MARKER_PATTERN)
 
@@ -127,6 +128,25 @@ def _paragraph_ranges(text: str, base_offset: int) -> list:
     return ranges
 
 
+def _sentence_ranges(text: str, base_offset: int) -> list:
+    """Return sentence-sized ranges using the engine's abbreviation rules."""
+    matches = list(segmenting._TOKEN_RE.finditer(text or ""))
+    if not matches:
+        return []
+    ranges = []
+    start = 0
+    for index, match in enumerate(matches[:-1]):
+        next_match = matches[index + 1]
+        level = segmenting._natural_level(
+            match.group(), next_match.group(), text[match.end():next_match.start()])
+        if level < segmenting.SENTENCE:
+            continue
+        ranges.append((base_offset + matches[start].start(), base_offset + match.end()))
+        start = index + 1
+    ranges.append((base_offset + matches[start].start(), base_offset + matches[-1].end()))
+    return ranges
+
+
 def _untagged_gaps(text: str, covered: list) -> list:
     """The complement of `covered` (a list of `(start, end)` ranges, already
     in ascending offset order since `find_character_fx_spans` returns
@@ -142,7 +162,7 @@ def _untagged_gaps(text: str, covered: list) -> list:
     return gaps
 
 
-def plan_auto_split_clips(document, split_by_paragraph: bool):
+def plan_auto_split_clips(document, split_by_paragraph: bool, split_by_sentence: bool = False):
     """Returns `(triples, unmatched_span_names)`:
 
     - `triples`: `list[(start, end, character_id)]`, ascending `start` order.
@@ -168,6 +188,9 @@ def plan_auto_split_clips(document, split_by_paragraph: bool):
         if split_by_paragraph:
             for p_start, p_end in _paragraph_ranges(text[span.start:span.end], span.start):
                 triples.append((p_start, p_end, character.id))
+        elif split_by_sentence:
+            for s_start, s_end in _sentence_ranges(text[span.start:span.end], span.start):
+                triples.append((s_start, s_end, character.id))
         else:
             triples.append((span.start, span.end, character.id))
 
@@ -177,6 +200,9 @@ def plan_auto_split_clips(document, split_by_paragraph: bool):
             if split_by_paragraph:
                 for p_start, p_end in _paragraph_ranges(text[gap_start:gap_end], gap_start):
                     triples.append((p_start, p_end, only_character.id))
+            elif split_by_sentence:
+                for s_start, s_end in _sentence_ranges(text[gap_start:gap_end], gap_start):
+                    triples.append((s_start, s_end, only_character.id))
             elif text[gap_start:gap_end].strip():
                 triples.append((gap_start, gap_end, only_character.id))
 

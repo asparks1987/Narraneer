@@ -1,5 +1,5 @@
 """
-Shared fixtures for the KokoroHF test suite.
+Shared fixtures for the Narraneer test suite.
 
 Policy: every test that generates a config dict should build it through
 `make_config`, which defaults `caching=False`. Only tests/test_caching.py

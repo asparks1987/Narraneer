@@ -125,7 +125,24 @@ def test_new_from_text_starts_fresh_project_with_the_text(qt_app, tmp_path):
     assert qt_app.editor.toPlainText() == "Once upon a time."
 
 
+def test_offline_practice_book_is_original_and_uses_dummy_engine(qt_app, monkeypatch):
+    monkeypatch.setattr(qt_app.timeline_dock, "generate_dirty_clips_requested", lambda: None)
+    qt_app.open_practice_book()
+
+    assert qt_app.project_path is None
+    assert qt_app.document.text.startswith("The lantern glowed")
+    assert len(qt_app.document.clips) == 3
+    assert {character.backend_id for character in qt_app.document.characters
+            if character.name == "Practice narrator"} == {"dummy"}
+
+
 def test_welcome_action_sits_in_file_menu(qt_app):
     texts = [a.text() for a in qt_app.file_menu.actions()]
     assert "&Welcome..." in texts
     assert texts.index("&Welcome...") > texts.index("Recent")
+
+
+def test_new_audiobook_action_opens_guided_setup(qt_app):
+    qt_app.new_audiobook_action.trigger()
+    assert qt_app.welcome_dialog.isVisible()
+    assert qt_app.welcome_dialog.review_ebook_btn.isVisible()

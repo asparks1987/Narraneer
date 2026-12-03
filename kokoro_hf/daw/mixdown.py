@@ -40,6 +40,8 @@ from __future__ import annotations
 import csv
 import os
 import re
+import subprocess
+import tempfile
 from dataclasses import dataclass, field, replace
 from typing import Callable, Optional
 
@@ -52,7 +54,6 @@ from kokoro_hf.daw.mixplan import ClipMix, clip_mixes
 from kokoro_hf.daw.timecode import format_position
 from kokoro_hf.engine.text_extraction import strip_markup
 
-SOUNDFILE_FORMATS = {"wav", "flac", "ogg"}
 CUE_SHEET_COLUMNS = ("start", "end", "character", "source_text", "text", "status", "note")
 EXPORT_BLOCK_FRAMES = 1 << 16
 
@@ -65,6 +66,7 @@ class ExportResult:
     duration_s: float = 0.0
     skipped_clip_ids: list = field(default_factory=list)
     cue_sheet_path: Optional[str] = None
+    delivery_report: Optional[dict] = None
 
 
 def _format_srt_time(seconds: float) -> str:
@@ -217,21 +219,92 @@ def _crossfaded_samples(plays: list, sample_rate: int, post_config: Optional[dic
     return out[:total]
 
 
+def _metadata_value(value: str) -> str:
+    return str(value or "").replace("\\", "\\\\").replace("=", "\\=").replace(";", "\\;").replace("#", "\\#")
+
+
+def _write_m4b(path: str, samples: np.ndarray, sample_rate: int,
+               document, arrangement: Arrangement, progress=None,
+               metadata: Optional[dict] = None) -> None:
+    """Encode a mixed WAV as an AAC M4B and add timeline chapter marks."""
+    ffmpeg = "ffmpeg.exe" if os.name == "nt" else "ffmpeg"
+    with tempfile.TemporaryDirectory(prefix="narraneer-m4b-") as directory:
+        source = os.path.join(directory, "mix.wav")
+        metadata_path = os.path.join(directory, "chapters.txt")
+        write_audio(source, samples, sample_rate, "wav")
+        with open(metadata_path, "w", encoding="utf-8", newline="\n") as file:
+            file.write(";FFMETADATA1\n")
+            metadata_values = metadata or {}
+            title = _metadata_value(metadata_values.get("title", ""))
+            author = _metadata_value(metadata_values.get("author", ""))
+            artwork = str(metadata_values.get("artwork", "") or "")
+            if title:
+                file.write(f"title={title}\n")
+            if author:
+                file.write(f"artist={author}\nauthor={author}\n")
+            for placed in sorted(arrangement.placed, key=lambda item: item.start_s):
+                start = max(0, round(placed.start_s * 1000))
+                end = max(start + 1, round(placed.end_s * 1000))
+                title = strip_markup(document.clip_text(placed.clip)).strip()
+                if not title:
+                    title = "Narration"
+                file.write(f"[CHAPTER]\nTIMEBASE=1/1000\nSTART={start}\nEND={end}\n"
+                           f"title={_metadata_value(title[:120])}\n")
+        command = [ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-i", source,
+                   "-f", "ffmetadata", "-i", metadata_path]
+        if artwork and os.path.isfile(artwork):
+            command.extend(["-i", artwork])
+        command.extend(["-map_metadata", "1", "-map", "0:a:0", "-c:a", "aac", "-b:a", "192k"])
+        if artwork and os.path.isfile(artwork):
+            command.extend(["-map", "2:v:0", "-c:v", "mjpeg", "-disposition:v:0", "attached_pic"])
+        command.extend(["-movflags", "+faststart", "-f", "mp4", path])
+        try:
+            subprocess.run(command, check=True, capture_output=True, text=True)
+        except FileNotFoundError as error:
+            raise RuntimeError("M4B export requires FFmpeg. Install FFmpeg and make ffmpeg available on PATH.") from error
+        except subprocess.CalledProcessError as error:
+            detail = (error.stderr or "").strip() or "FFmpeg failed to encode the audiobook."
+            raise RuntimeError(detail) from error
+
+
 def write_audio(path: str, samples: np.ndarray, sample_rate: int, fmt: str) -> None:
     """`samples` is `(frames,)` mono or `(frames, channels)`."""
-    fmt = (fmt or "wav").lower()
-    if fmt in SOUNDFILE_FORMATS:
-        import soundfile as sf
+    import soundfile as sf
 
-        sf.write(path, samples, sample_rate, format=fmt.upper())
-        return
-    # mp3 and anything else soundfile can't encode: the same pedalboard
-    # AudioFile path ConversionMixin.smart_combine uses.
-    from pedalboard.io import AudioFile
+    sf.write(path, samples, sample_rate, format=(fmt or "wav").upper())
 
-    channels = 1 if samples.ndim == 1 else samples.shape[1]
-    with AudioFile(path, "w", samplerate=sample_rate, num_channels=channels) as out_f:
-        out_f.write(samples.reshape(1, -1) if samples.ndim == 1 else samples.T)
+
+def _read_credit_audio(path: str, sample_rate: int, channels: int) -> np.ndarray:
+    """Read a synthesized credit and adapt it to the export format."""
+    import soundfile as sf
+
+    samples, source_rate = sf.read(path, dtype="float32", always_2d=False)
+    samples = np.asarray(samples, dtype=np.float32)
+    if samples.ndim > 1:
+        samples = samples.mean(axis=1)
+    samples = mixer.resample(samples, int(source_rate), int(sample_rate))
+    if int(channels) == 1:
+        return samples
+    return np.repeat(samples[:, None], int(channels), axis=1)
+
+
+def _add_spoken_credits(mixed: np.ndarray, sample_rate: int, channels: int,
+                        opening_audio: str | None = None,
+                        closing_audio: str | None = None) -> np.ndarray:
+    """Place optional spoken credits around the finished audiobook mix."""
+    parts = []
+    if opening_audio:
+        parts.append(_read_credit_audio(opening_audio, sample_rate, channels))
+        parts.append(np.zeros((max(1, int(sample_rate * 0.25)), channels), dtype=np.float32)
+                     if int(channels) > 1 else np.zeros(max(1, int(sample_rate * 0.25)), dtype=np.float32))
+    parts.append(mixed.astype(np.float32, copy=False))
+    if closing_audio:
+        parts.append(np.zeros((max(1, int(sample_rate * 0.25)), channels), dtype=np.float32)
+                     if int(channels) > 1 else np.zeros(max(1, int(sample_rate * 0.25)), dtype=np.float32))
+        parts.append(_read_credit_audio(closing_audio, sample_rate, channels))
+    if len(parts) == 1:
+        return mixed
+    return np.concatenate(parts, axis=0).astype(np.float32, copy=False)
 
 
 def _in_range(arrangement: Arrangement, range_s: tuple) -> Arrangement:
@@ -248,7 +321,9 @@ def mixdown(document, out_path: str, fmt: str = "wav", sample_rate: int = 24000,
             progress: Optional[Callable[[float, str], None]] = None,
             post_config_for_clip: Optional[Callable] = None, channels: int = 2,
             range_s: Optional[tuple] = None, srt_granularity: str = "clip",
-            include_cue_sheet: bool = False, nested_audio_path: Optional[Callable] = None) -> ExportResult:
+            include_cue_sheet: bool = False, nested_audio_path: Optional[Callable] = None,
+            metadata: Optional[dict] = None, mastering: Optional[dict] = None,
+            opening_audio: Optional[str] = None, closing_audio: Optional[str] = None) -> ExportResult:
     """`post_config_for_clip(clip)` returns the clip's resolved read-time
     post-processing config (the app passes `QtTTSApp.post_config_for_clip`);
     None exports the raw segment files as they are. `nested_audio_path(clip)`
@@ -292,18 +367,36 @@ def mixdown(document, out_path: str, fmt: str = "wav", sample_rate: int = 24000,
         mixer.mix_block(loaded, start, frames, out=mixed[start:start + frames], duck=duck)
     if int(channels) == 1:
         mixed = mixed.mean(axis=1).astype(np.float32)
+    if mastering and mastering.get("preset") == "spoken_word":
+        from kokoro_hf.audio.mastering import spoken_word_master
+        mixed, _report = spoken_word_master(mixed, sample_rate, strength=mastering.get("strength", 0.65))
+    if mastering and mastering.get("loudness_match"):
+        from kokoro_hf.audio.mastering import match_loudness
+        mixed, _report = match_loudness(
+            mixed,
+            target_dbfs=mastering.get("target_dbfs", -20.0),
+            true_peak_dbfs=mastering.get("true_peak_dbfs", -1.0),
+        )
+    mixed = _add_spoken_credits(mixed, sample_rate, int(channels), opening_audio, closing_audio)
+    total_frames = len(mixed)
     if progress:
         progress(0.85, "Writing mixdown")
-    write_audio(out_path, mixed, sample_rate, ext)
+    if ext == "m4b":
+        _write_m4b(out_path, mixed, sample_rate, document, arrangement, progress, metadata=metadata)
+    else:
+        write_audio(out_path, mixed, sample_rate, ext)
 
     result = ExportResult(audio_path=out_path, duration_s=total_frames / float(sample_rate), skipped_clip_ids=skipped)
+    from kokoro_hf.audio.delivery_checks import check_file
+    result.delivery_report = check_file(out_path, result.duration_s, sample_rate)
 
     if keep_clip_files:
         for index, placed, samples in per_clip:
             character = document.get_character(placed.clip.character_id)
             who = _safe_component(character.name if character is not None else "clip")
-            clip_path = os.path.join(out_dir, f"{base}_{index + 1:03d}_{who}.{ext}")
-            write_audio(clip_path, samples, sample_rate, ext)
+            clip_ext = "wav" if ext == "m4b" else ext
+            clip_path = os.path.join(out_dir, f"{base}_{index + 1:03d}_{who}.{clip_ext}")
+            write_audio(clip_path, samples, sample_rate, clip_ext)
             result.clip_files.append(clip_path)
 
     if include_srt:

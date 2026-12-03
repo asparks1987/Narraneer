@@ -153,24 +153,10 @@ def test_extract_text_from_file_pdf(engine, tmp_path, monkeypatch):
     assert text.count("Page text.") == 2
 
 
-def test_extract_text_from_file_epub(engine, tmp_path, monkeypatch):
-    class FakeItem:
-        def get_type(self):
-            return text_extraction.ebooklib.ITEM_DOCUMENT
-
-        def get_content(self):
-            return b"<html><body><p>Chapter text.</p></body></html>"
-
-    class FakeBook:
-        def get_items(self):
-            return [FakeItem()]
-
-    monkeypatch.setattr(text_extraction.epub, "read_epub", lambda path, options=None: FakeBook())
+def test_extract_text_from_file_epub(engine, tmp_path):
     p = tmp_path / "sample.epub"
-    p.write_bytes(b"fake-epub")
-
-    text = engine.extract_text_from_file(str(p))
-    assert "Chapter text." in text
+    _write_epub(p, [("c1", "<html><body><p>Chapter text.</p></body></html>")])
+    assert "Chapter text." in engine.extract_text_from_file(str(p))
 
 
 def test_parse_multispeaker_drops_pause_markers(engine):
@@ -180,42 +166,33 @@ def test_parse_multispeaker_drops_pause_markers(engine):
 
 # --- extract_sections (phase 4, New from eBook: one subproject per chapter) ---
 
-def _fake_epub(monkeypatch, documents, spine=None):
-    class FakeItem:
-        def __init__(self, item_id, html):
-            self.id = item_id
-            self._html = html
+def _write_epub(path, documents, spine=None):
+    from zipfile import ZipFile
 
-        def get_type(self):
-            return text_extraction.ebooklib.ITEM_DOCUMENT
-
-        def get_content(self):
-            return self._html.encode("utf-8")
-
-        def get_id(self):
-            return self.id
-
-    class FakeBook:
-        def __init__(self):
-            self.spine = spine or []
-
-        def get_items(self):
-            return [FakeItem(i, h) for i, h in documents]
-
-    monkeypatch.setattr(text_extraction.epub, "read_epub", lambda path, options=None: FakeBook())
+    with ZipFile(path, "w") as book:
+        book.writestr("META-INF/container.xml",
+                      '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container">'
+                      '<rootfiles><rootfile full-path="OPS/content.opf"/></rootfiles></container>')
+        manifest = []
+        for item_id, html in documents:
+            book.writestr(f"OPS/{item_id}.xhtml", html)
+            manifest.append(f'<item id="{item_id}" href="{item_id}.xhtml" media-type="application/xhtml+xml"/>')
+        spine = [item[0] for item in (spine or documents)]
+        order = "".join(f'<itemref idref="{item_id}"/>' for item_id in spine)
+        book.writestr("OPS/content.opf", '<package xmlns="http://www.idpf.org/2007/opf">'
+                      f'<manifest>{"".join(manifest)}</manifest><spine>{order}</spine></package>')
 
 
-def test_extract_sections_epub_titles_from_headings_in_spine_order(tmp_path, monkeypatch):
+def test_extract_sections_epub_titles_from_headings_in_spine_order(tmp_path):
     from kokoro_hf.engine.text_extraction import extract_sections
 
-    _fake_epub(monkeypatch, [
+    p = tmp_path / "book.epub"
+    _write_epub(p, [
         ("c2", "<html><body><h2>The Storm</h2><p>Rain fell.</p></body></html>"),
         ("c1", "<html><body><h1>Arrival</h1><p>She came home.</p></body></html>"),
         ("blank", "<html><body></body></html>"),
         ("c3", "<html><body><p>No heading here.</p></body></html>"),
     ], spine=[("c1", "yes"), ("c2", "yes"), ("blank", "yes"), ("c3", "yes")])
-    p = tmp_path / "book.epub"
-    p.write_bytes(b"fake-epub")
 
     sections = extract_sections(str(p))
 

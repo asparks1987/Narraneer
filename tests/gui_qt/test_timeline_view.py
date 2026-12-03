@@ -310,10 +310,13 @@ def test_context_menu_over_clip_with_audio_shows_generate_and_play(qtbot, tmp_pa
     menu = view._build_context_menu(pos)
 
     # Status is always there; Align words needs audio.
-    assert _menu_action_texts(menu) == ["Generate", "Play", "Lock in time", "", "Status", "Align words"]
+    assert _menu_action_texts(menu) == [
+        "Generate", "Play", "Audition splice", "Lock in time", "", "Status", "Align words", "Pickup", "Skip reading", "", "Delete clip",
+        "Delete with timing…",
+    ]
 
 
-def test_context_menu_over_clip_without_audio_shows_generate_only(qtbot):
+def test_context_menu_over_clip_without_audio_can_request_delete(qtbot):
     view = TimelineView()
     qtbot.addWidget(view)
     alice = Character.from_preset_dict("Alice", {})
@@ -326,7 +329,10 @@ def test_context_menu_over_clip_without_audio_shows_generate_only(qtbot):
     pos = view.mapFromScene(block.mapToScene(0, 0))
     menu = view._build_context_menu(pos)
 
-    assert _menu_action_texts(menu) == ["Generate", "Lock in time", "", "Status"]
+    assert _menu_action_texts(menu) == ["Generate", "Lock in time", "", "Status", "Pickup", "Skip reading", "", "Delete clip",
+                                        "Delete with timing…"]
+    with qtbot.waitSignal(view.clipDeleteRequested, check_params_cb=lambda cid: cid == clip.id):
+        next(a for a in menu.actions() if a.text() == "Delete clip").trigger()
 
 
 def test_triggering_play_emits_play_clip_requested(qtbot, tmp_path):

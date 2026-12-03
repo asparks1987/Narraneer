@@ -15,7 +15,6 @@ import time
 
 import numpy as np
 import soundfile as sf
-from pedalboard.io import AudioFile
 
 from kokoro_hf.engine import stats as generation_stats
 from kokoro_hf.engine.caching import to_numpy
@@ -117,15 +116,8 @@ class ConversionMixin:
 
                 full_audio = np.concatenate(all_pieces)
 
-                try:
-                    with AudioFile(output_path, 'w', samplerate=sr, num_channels=1) as f:
-                        f.write(full_audio)
-                    return True
-                except Exception as e:
-                    print(f"Preview write error: {e}")
-                    # Fallback
-                    sf.write(output_path, full_audio, sr)
-                    return True
+                sf.write(output_path, full_audio, sr)
+                return True
             except Exception as e:
                 if (extra_config or {}).get("_audio8_space_run"):
                     raise
@@ -238,6 +230,12 @@ class ConversionMixin:
 
         async def _run_one(index, clip_id, text, config):
             async with semaphore:
+                pause_event = getattr(self, "pause_event", None)
+                while pause_event is not None and pause_event.is_set() and not self.cancel_event.is_set():
+                    # Yield the engine loop while the UI holds the queue at a
+                    # safe clip boundary. An in-flight synthesis is never
+                    # interrupted; cancellation remains the emergency path.
+                    await asyncio.sleep(0.05)
                 if self.cancel_event.is_set():
                     if progress_callback:
                         progress_callback(clip_id, False)
@@ -286,8 +284,7 @@ class ConversionMixin:
             total_files = len(file_paths)
             sr = getattr(self, "SAMPLE_RATE", 24000)
             try:
-                # Use Pedalboard AudioFile
-                with AudioFile(output_path, 'w', samplerate=sr, num_channels=1) as out_f:
+                with sf.SoundFile(output_path, 'w', samplerate=sr, channels=1) as out_f:
                     for i, fp in enumerate(file_paths):
                         if self.cancel_event.is_set(): break
                         try:

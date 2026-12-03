@@ -1,5 +1,6 @@
 """Audio8 endpoints for the private Gradio dedicated GPU renderer."""
 from hashlib import sha256
+from io import BytesIO
 import json
 import os
 from pathlib import Path
@@ -25,7 +26,7 @@ PROTOCOL = 3
 DEFAULT_MAX_BATCH = 128
 MAX_BATCH_LIMIT = 512
 # Increment when publishing changes to the bundled runtime files.
-DEPLOYMENT_REVISION = 5
+DEPLOYMENT_REVISION = 6
 RUNTIME_FILES = ("app.py", "audio8_worker.py", "requirements.txt")
 
 
@@ -49,15 +50,15 @@ def _sampling(settings):
         numeric = type(value) is int or (kind is float and type(value) is float)
         if not numeric or not minimum <= value <= maximum or (key == "top_p" and value == 0):
             raise gr.Error(f"Unsupported Audio8 setting: {key}.")
-    return {key: settings[key] for key in limits}
+    fast = settings.get("fast_cuda_matmul", False)
+    if type(fast) is not bool:
+        raise gr.Error("Unsupported Audio8 setting: fast_cuda_matmul.")
+    return {**{key: settings[key] for key in limits}, "fast_cuda_matmul": fast}
 
 
 def add_audio8_endpoints():
     try:
-        max_batch = int(os.environ.get(
-            "NARRANEER_MAX_BATCH",
-            os.environ.get("KOKOROHF_MAX_BATCH", str(DEFAULT_MAX_BATCH)),
-        ))
+        max_batch = int(os.environ.get("NARRANEER_MAX_BATCH", str(DEFAULT_MAX_BATCH)))
     except ValueError:
         raise ValueError(f"NARRANEER_MAX_BATCH must be an integer from 1 to {MAX_BATCH_LIMIT}.") from None
     if not 1 <= max_batch <= MAX_BATCH_LIMIT:
@@ -67,6 +68,9 @@ def add_audio8_endpoints():
     print(f"Python {platform.python_version()}, PyTorch {torch.__version__}, CUDA available: "
           f"{torch.cuda.is_available()}, device: {name}", flush=True)
     if device == "cuda":
+        # The codec uses convolutions. Matmul precision alone does not
+        # disable TF32 on the separate cuDNN path.
+        torch.backends.cudnn.allow_tf32 = False
         free, total = torch.cuda.mem_get_info()
         print(f"GPU memory free/total: {free // 2**20}/{total // 2**20} MiB", flush=True)
     else:
@@ -81,8 +85,7 @@ def add_audio8_endpoints():
     model.load_codec(device=device, dtype=dtype)
     print("Audio8 ready.", flush=True)
 
-    with gr.Tab("Audio8 voice cloning"):
-        gr.Markdown("Voice-clone rendering for Narraneer. Use the API from the desktop editor.")
+    with gr.Group(visible=False):
         reference = gr.File(label="Reference WAV", file_types=[".wav"], visible=False)
         transcript = gr.Textbox(label="Reference transcript", visible=False)
         texts = gr.JSON(label="Ordered segment texts", visible=False)
@@ -106,6 +109,8 @@ def add_audio8_endpoints():
 
     def encode_reference(audio_values, audio_lengths):
         start = perf_counter()
+        if device == "cuda":
+            torch.set_float32_matmul_precision("highest")
         codes, lengths = model.encode_audio(audio_values.to(device), audio_lengths.to(device))
         return codes[0, :, :int(lengths[0])].cpu().numpy(), perf_counter() - start
 
@@ -154,11 +159,44 @@ def add_audio8_endpoints():
 
     def generate_audio(inputs, options):
         start = perf_counter()
-        generated = model.generate(**inputs.to(device), **options, return_dict_in_generate=True)
+        sampling = dict(options)
+        fast_matmul = sampling.pop("fast_cuda_matmul", False)
+        if device == "cuda":
+            torch.set_float32_matmul_precision("high" if fast_matmul else "highest")
+        try:
+            generated = model.generate(**inputs.to(device), **sampling, return_dict_in_generate=True)
+        finally:
+            if device == "cuda":
+                torch.set_float32_matmul_precision("highest")
         waveforms, lengths = model.decode_audio(generated.codes)
         waveforms = waveforms.cpu().numpy()
         seconds = perf_counter() - start
         return waveforms, lengths.tolist(), generated.finished.tolist(), seconds, name
+
+    def infer_pieces(pieces, codes, text, options, batch_sizes=None):
+        """Keep the advertised batch limit high while adapting to actual VRAM."""
+        inputs = processor(text=pieces, reference_codes=[codes] * len(pieces),
+                           reference_text=text, return_tensors="pt")
+        width = int((inputs.prefix_attention_mask.sum(1) + inputs.suffix_attention_mask.sum(1)).max())
+        if width + codes.shape[-1] >= model.config.max_seq_len:
+            raise gr.Error("Audio8 input exceeds the model context. Use shorter text segments or a shorter reference.")
+        try:
+            waveforms, lengths, finished, seconds, gpu = infer(inputs, options)
+        except torch.cuda.OutOfMemoryError:
+            if len(pieces) == 1:
+                raise gr.Error("Audio8 GPU ran out of memory for one segment. Use shorter text or another GPU tier.") from None
+        else:
+            if batch_sizes is not None:
+                batch_sizes.append(len(pieces))
+            for waveform, length, complete in zip(waveforms, lengths, finished):
+                yield waveform, length, complete, seconds / len(pieces), gpu
+            return
+
+        # The exception traceback can retain CUDA tensors from the failed
+        # call. Leave the handler before attempting either smaller batch.
+        midpoint = len(pieces) // 2
+        yield from infer_pieces(pieces[:midpoint], codes, text, options, batch_sizes)
+        yield from infer_pieces(pieces[midpoint:], codes, text, options, batch_sizes)
 
     def render_batch(pieces, settings_value, key, state, *, scratch=None):
         if state is None or key not in state:
@@ -168,22 +206,15 @@ def add_audio8_endpoints():
             raise gr.Error(f"Audio8 needs between 1 and {max_batch} nonempty text segments.")
         options = _sampling(settings_value)
         codes, text = state[key]
-        inputs = processor(text=pieces, reference_codes=[codes] * len(pieces),
-                           reference_text=text, return_tensors="pt")
-        width = int((inputs.prefix_attention_mask.sum(1) + inputs.suffix_attention_mask.sum(1)).max())
-        if width + codes.shape[-1] >= model.config.max_seq_len:
-            raise gr.Error("Audio8 input exceeds the model context. Use shorter text segments or a shorter reference.")
-        try:
-            waveforms, lengths, finished, seconds, gpu = infer(inputs, options)
-        except torch.cuda.OutOfMemoryError:
-            raise gr.Error("Audio8 GPU ran out of memory. Lower Space Batch Size and retry.") from None
-
         items = []
+        batch_sizes = []
         wav_index = 0
+        seconds = 0.0
         with TemporaryDirectory(prefix="audio8-batch-") as directory:
             archive = Path(directory) / "audio8.zip"
             with ZipFile(archive, "w") as bundle:
-                for waveform, length, complete in zip(waveforms, lengths, finished):
+                for waveform, length, complete, elapsed, gpu in infer_pieces(pieces, codes, text, options, batch_sizes):
+                    seconds += elapsed
                     if not complete or length == 0:
                         items.append({"error": "token_limit" if not complete else "empty_audio"})
                         continue
@@ -195,57 +226,82 @@ def add_audio8_endpoints():
                     wav_index += 1
             path = save_file_to_cache(str(archive), scratch or files.GRADIO_CACHE) if wav_index else None
         return path, {"protocol": PROTOCOL, "model_revision": REVISION,
-                      "gpu": gpu, "gpu_seconds": seconds, "items": items}
+                      "gpu": gpu, "gpu_seconds": seconds, "items": items, "gpu_batch_sizes": batch_sizes}
 
-    def render_chapter(path, transcript_text, chapter, tokens, temperature, top_p, top_k,
+    def render_chapter(path, transcript_text, chapter, batch_size, tokens, temperature, top_p, top_k,
+                       fast_matmul,
                        progress=gr.Progress()):
         pieces = [piece for paragraph in (chapter or "").splitlines()
                   for piece in textwrap.wrap(paragraph, width=350)]
         if not pieces:
             raise gr.Error("Audio8 needs chapter text.")
-        options = dict(max_new_tokens=int(tokens), temperature=temperature, top_p=top_p, top_k=int(top_k))
+        options = dict(max_new_tokens=int(tokens), temperature=temperature, top_p=top_p, top_k=int(top_k),
+                       fast_cuda_matmul=bool(fast_matmul))
+        batch_size = max(1, min(int(batch_size), max_batch))
         references, prepared_info = prepare_reference(path, transcript_text, None)
         key = prepared_info["reference_id"]
         with TemporaryDirectory(prefix="audio8-chapter-") as directory:
             root = Path(directory)
             final = root / "chapter.wav"
+            total_samples = 0
             with sf.SoundFile(final, "w", RATE, 1, subtype="FLOAT", format="RF64") as output:
-                for index, piece in enumerate(pieces, 1):
-                    progress((index - 1, len(pieces)), desc=f"Rendering chunk {index} of {len(pieces)}")
-                    for attempt in range(2):
-                        try:
-                            archive, metadata = render_batch([piece], options, key, references, scratch=root)
-                            item = metadata["items"][0]
+                for start in range(0, len(pieces), batch_size):
+                    group = pieces[start:start + batch_size]
+                    progress((start, len(pieces)), desc=f"Rendering segments {start + 1}–{start + len(group)}")
+                    try:
+                        archive, metadata = render_batch(group, options, key, references, scratch=root)
+                    except (gr.Error, RuntimeError) as error:
+                        detail = str(error) if isinstance(error, gr.Error) else "Audio8 inference failed."
+                        raise gr.Error(f"Segments {start + 1}–{start + len(group)} failed. {detail}") from None
+                    if not archive:
+                        raise gr.Error("Audio8 produced no audio for this batch. Try shorter text or more tokens.")
+                    with ZipFile(archive) as bundle:
+                        for offset, item in enumerate(metadata["items"]):
                             if "error" in item:
-                                raise gr.Error(f"Audio8 returned {item['error']}. Try shorter text or more tokens.")
-                            with ZipFile(archive) as bundle:
-                                bundle.extract("0.wav", root)
-                            Path(archive).unlink()
-                            break
-                        except (gr.Error, RuntimeError) as error:
-                            if attempt:
-                                detail = str(error) if isinstance(error, gr.Error) else "Audio8 inference failed."
-                                raise gr.Error(f"Chunk {index} of {len(pieces)} failed. {detail}") from None
-                    chunk = root / "0.wav"
-                    with sf.SoundFile(chunk) as audio:
-                        for block in audio.blocks(blocksize=65536, dtype="float32"):
-                            output.write(block)
-                    chunk.unlink()
+                                raise gr.Error(f"Segment {start + offset + 1}: {item['error']}. "
+                                               "Try shorter text or more tokens.")
+                            with sf.SoundFile(BytesIO(bundle.read(f"{item['wav_index']}.wav"))) as audio:
+                                for block in audio.blocks(blocksize=65536, dtype="float32"):
+                                    output.write(block)
+                                    total_samples += len(block)
+                    Path(archive).unlink()
             progress(1, desc="Chapter ready")
-            return save_file_to_cache(str(final), chapter_file.GRADIO_CACHE)
+            path = save_file_to_cache(str(final), chapter_file.GRADIO_CACHE)
+            return path, (f"**Chapter ready** · {len(pieces)} segments · "
+                          f"{total_samples / RATE / 60:.1f} minutes of audio · 44.1 kHz WAV")
 
-    with gr.Tab("Audio8 audiobook"):
-        chapter_ref = gr.File(label="Reference WAV", file_types=[".wav"])
-        chapter_transcript = gr.Textbox(label="Reference transcript")
-        chapter_text = gr.Textbox(label="Chapter text", lines=10)
-        max_tokens = gr.Slider(1, 2048, value=1024, step=1, label="Max New Tokens")
-        temperature = gr.Slider(0.1, 2.0, value=0.8, label="Temperature")
-        top_p = gr.Slider(0.01, 1.0, value=0.95, label="Top P")
-        top_k = gr.Slider(1, 200, value=50, step=1, label="Top K")
-        chapter_file = gr.File(label="Download chapter WAV")
-        gr.Button("Render chapter").click(
-            render_chapter, [chapter_ref, chapter_transcript, chapter_text, max_tokens, temperature, top_p, top_k],
-            chapter_file, api_name="audio8_chapter", concurrency_id="audio8", concurrency_limit=1,
+    with gr.Tab("Create audiobook"):
+        gr.Markdown(f"**Active renderer:** {name} · **Space limit:** {max_batch} segments per request · "
+                    "**Output:** 44.1 kHz WAV")
+        gr.Markdown("### 01 / Capture your voice\nUpload a clear WAV of up to 30 seconds and paste the exact words spoken in it.")
+        with gr.Row():
+            chapter_ref = gr.File(label="Voice reference · WAV", file_types=[".wav"])
+            chapter_transcript = gr.Textbox(label="What you said in the recording", lines=4,
+                                            placeholder="Paste the exact spoken transcript…")
+        gr.Markdown("### 02 / Add your chapter\nPaste prose below. Narraneer divides it into speech-sized segments in reading order.")
+        chapter_text = gr.Textbox(label="Chapter manuscript", lines=14,
+                                  placeholder="Paste a chapter or passage here…", elem_id="chapter-manuscript")
+        with gr.Accordion("Rendering controls", open=True):
+            batch_control = gr.Slider(1, max_batch, value=min(128, max_batch), step=1,
+                                      label="Segments per GPU batch",
+                                      info="Default 128. The worker splits a batch automatically if VRAM is full.")
+            with gr.Row():
+                max_tokens = gr.Slider(1, 2048, value=1024, step=1, label="Max new tokens")
+                temperature = gr.Slider(0.1, 2.0, value=0.8, label="Temperature")
+            with gr.Row():
+                top_p = gr.Slider(0.01, 1.0, value=0.95, label="Top P")
+                top_k = gr.Slider(1, 200, value=50, step=1, label="Top K")
+            fast_matmul = gr.Checkbox(value=False, label="Fast CUDA matrix operations",
+                                      info="Faster on supported GPUs; disable to compare full float32 precision.")
+        render_button = gr.Button("Render chapter", variant="primary", elem_id="render-chapter")
+        chapter_status = gr.Markdown("Ready to render. Your chapter stays in your private Space.")
+        chapter_file = gr.File(label="Download chapter · 44.1 kHz WAV")
+        render_button.click(
+            render_chapter,
+            [chapter_ref, chapter_transcript, chapter_text, batch_control, max_tokens,
+             temperature, top_p, top_k, fast_matmul],
+            [chapter_file, chapter_status], api_name="audio8_chapter",
+            concurrency_id="audio8", concurrency_limit=1,
         )
 
     deployment = _deployment_fingerprint()

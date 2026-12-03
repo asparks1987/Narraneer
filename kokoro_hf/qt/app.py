@@ -5,7 +5,7 @@ Reshaped by Claude/PLAN_ui_shell_redesign.md into the wireframe's 2x2 grid:
 Transcript (top-left) | Settings / Audio FX / Lexicon / Voices tabs
 (top-right), Timeline (bottom-left) | Transport (bottom-right). Every panel
 is still a `QDockWidget`; `arrange_docks_default()` builds the grid and
-`kokoro_hf.qt.workspace` saves/restores named layouts (Workspace menu).
+`kokoro_hf.qt.workspace` saves and restores the dock layout (Workspace menu).
 The old toolbar and the central action bar are gone - engine/device/theme
 live under Options, generate/preview/cancel and the progress line live in
 the Transport dock. A File menu (`kokoro_hf.qt.project`) replaced the
@@ -32,32 +32,40 @@ from __future__ import annotations
 import copy
 import json
 import os
+from dataclasses import replace
 from contextlib import contextmanager
 import tempfile
 import threading
 import time
 
 import playback
-from PySide6.QtCore import QEvent, QFileSystemWatcher, QTimer, Qt, Signal
-from PySide6.QtGui import QAction, QActionGroup, QKeySequence, QShortcut
-from PySide6.QtWidgets import QApplication, QFileDialog, QMainWindow, QMessageBox, QSizePolicy, QWidget
+from PySide6.QtCore import QEvent, QFileSystemWatcher, QTimer, QUrl, Qt, Signal
+from PySide6.QtGui import QAction, QActionGroup, QDesktopServices, QKeySequence, QShortcut
+from PySide6.QtWidgets import (
+    QApplication, QFileDialog, QDialog, QInputDialog, QMainWindow, QMessageBox, QProgressDialog, QSizePolicy, QWidget,
+)
 
 from kokoro_hf.daw import library as character_library, revision, wordalign
 from kokoro_hf.daw.migration import import_presets_to_library, link_exact_matches
 from kokoro_hf.daw import fit as fit_ops, segment_view, subtitles
+from kokoro_hf.daw import approval
 from kokoro_hf.daw.derived import StaleCacheError
 from kokoro_hf.daw.models import DEFAULT_HIGHLIGHT_PALETTE, Character, Document
 from kokoro_hf.daw.arrangement import compute_arrangement, segment_timeline
 from kokoro_hf.daw.mixplan import clip_mixes
 from kokoro_hf.daw.imported import segment_plays
+from kokoro_hf.daw.imported import source_entry
 from kokoro_hf.daw.auto_split import plan_auto_split_clips, plan_pause_gaps, plan_tag_fx
 from kokoro_hf.daw.beds import playable_segments
 from kokoro_hf.daw.mixdown import duck_db_setting
 from kokoro_hf.daw.reference import SOURCE_TRACK_KEY, reference_slices, source_track_settings
 from kokoro_hf.daw.undo import (
-    AssignCharacterCommand, ImportBedCommand, ImportCuesCommand, ImportRecordingCommand, SetFieldCommand,
+    AssignCharacterCommand, ImportBedCommand, ImportCuesCommand, ImportRecordingCommand,
+    ApproveClipCommand, CompositeCommand, ReplaceClipWithPickupCommand, RestoreDocumentSnapshotCommand,
+    SetFieldCommand, SplitClipAtCommand,
 )
 from kokoro_hf.engine import caching, runtime, text_extraction
+from kokoro_hf.engine.time_utils import format_duration
 from kokoro_hf.engines import registry as engine_registry
 from kokoro_hf.engines.base import per_engine_fields
 from kokoro_hf.engines.missing import MissingBackend
@@ -71,7 +79,7 @@ from kokoro_hf.qt.speaker_mapping_dialog import (
     NARRATOR, NO_SPEAKER, SpeakerMappingDialog, resolve_mapping, speaker_rows,
 )
 from kokoro_hf.qt.signals import EngineSignalBridge, wire_engine
-from kokoro_hf.qt.workspace import SIMPLE, WORKSPACE_NAMES, WorkspaceManager
+from kokoro_hf.qt.workspace import WorkspaceManager
 
 CONFIG_FILE = "config_qt.json"
 PRESETS_DIR = "presets"
@@ -85,8 +93,8 @@ from kokoro_hf.daw.arrangement import clip_audio_duration_s  # noqa: E402
 from kokoro_hf.qt.characters_dialog import CharactersDialog  # noqa: E402
 from kokoro_hf.qt.fx_presets import list_fx_preset_names  # noqa: E402
 from kokoro_hf.qt.docks import (  # noqa: E402
-    FXDock, LexiconDock, MixingDock, SettingsDock, TimelineDock, TranscriptDock, TransportDock,
-    VideoDock, VoiceCloneDock,
+    BookNavigatorDock, FXDock, LexiconDock, MixingDock, SettingsDock, TimelineDock,
+    TranscriptDock, TransportDock, VideoDock, VoiceCloneDock,
 )
 from kokoro_hf.qt.docks.export_dialog import ExportDialog, run_export  # noqa: E402
 from kokoro_hf.qt.timeline_view import STATUS_LABELS  # noqa: E402
@@ -171,8 +179,18 @@ class QtTTSApp(SubprojectsMixin, QMainWindow):
         # time behind is_busy: [(nested clip, then)], and the render step a
         # child's batch generate hands back to.
         self._subproject_queue: list = []
+        self._book_queue_started_at = None
+        self._book_queue_total = 0
+        self._book_queue_completed = 0
         self._pending_render_after_generate: dict = {}
         self._nested_after_batch = None
+        # A short audition requested during a long dirty-clip batch waits for
+        # the current batch boundary.  It never cancels or replaces completed
+        # clip results; the queued request is resumed before the next nested
+        # chapter batch starts.
+        self._queued_preview: dict | None = None
+        self._resume_after_preview = None
+        self._render_paused = False
         self._io_thread: threading.Thread | None = None
         self._pending_open_path: str | None = None
         self._closing_after_save = False
@@ -198,7 +216,8 @@ class QtTTSApp(SubprojectsMixin, QMainWindow):
         self._fingerprint_scope = None
         self._missing_backends: dict = {}
         self._ready_backends: set = set()
-        self._primary_engine_id = engine_registry.DEFAULT_ENGINE_ID
+        configured_engine = self.settings.get("default_engine")
+        self._primary_engine_id = configured_engine if configured_engine in engine_registry.list_engines() else "audio8"
         self._last_active_engine_id = None
         # The engine whose voice editor the Voices tab shows (grill EN3):
         # runtime only. A selection change moves it to the active
@@ -302,6 +321,7 @@ class QtTTSApp(SubprojectsMixin, QMainWindow):
 
         self._build_menu_bar()
         self._build_docks()
+        self._build_workspace_actions()
         self._build_shortcuts()
 
         self.workspaces = WorkspaceManager(self, self.settings)
@@ -729,8 +749,7 @@ class QtTTSApp(SubprojectsMixin, QMainWindow):
         self._sync_mixing_dock()
         self._sync_voice_clone_dock()
         dock = self.mixing_dock if backend.capabilities.supports_voice_mixing else self.voice_clone_dock
-        if dock is not None:
-            dock.show()
+        if dock is not None and not dock.isHidden():
             dock.raise_()
 
     def refresh_voice_choices(self) -> None:
@@ -884,6 +903,7 @@ class QtTTSApp(SubprojectsMixin, QMainWindow):
         # File
         self.file_menu = bar.addMenu("&File")
         self.new_action = self._action("&New", self.new_project, QKeySequence.StandardKey.New)
+        self.new_audiobook_action = self._action("New &Audiobook…", self.show_audiobook_setup)
         self.new_subproject_action = self._action("New &Subproject", self.new_subproject_from_selection)
         self.open_action = self._action("&Open...", self.open_project_dialog, QKeySequence.StandardKey.Open)
         self.recent_menu = self.file_menu.addMenu("Recent")
@@ -891,6 +911,7 @@ class QtTTSApp(SubprojectsMixin, QMainWindow):
         self.save_action = self._action("&Save", self.save_project, QKeySequence.StandardKey.Save)
         self.save_as_action = self._action("Save &As...", self.save_project_as_dialog, QKeySequence.StandardKey.SaveAs)
         self.file_menu.insertAction(self.recent_menu.menuAction(), self.new_action)
+        self.file_menu.insertAction(self.recent_menu.menuAction(), self.new_audiobook_action)
         self.file_menu.insertAction(self.recent_menu.menuAction(), self.new_subproject_action)
         self.add_subproject_action = self._action("Add Su&bproject...", self.add_subproject_dialog)
         self.file_menu.insertAction(self.recent_menu.menuAction(), self.add_subproject_action)
@@ -933,6 +954,11 @@ class QtTTSApp(SubprojectsMixin, QMainWindow):
         self.edit_menu.addSeparator()
         self.characters_action = self._action("&Characters...", self.open_characters_dialog)
         self.edit_menu.addAction(self.characters_action)
+        self.edit_menu.addSeparator()
+        self.checkpoint_create_action = self._action("Create checkpoint...", self.create_checkpoint)
+        self.checkpoint_restore_action = self._action("Restore checkpoint...", self.restore_checkpoint)
+        self.edit_menu.addAction(self.checkpoint_create_action)
+        self.edit_menu.addAction(self.checkpoint_restore_action)
 
         # Options
         # No Engine menu: each character picks its engine in Edit >
@@ -956,11 +982,15 @@ class QtTTSApp(SubprojectsMixin, QMainWindow):
             action.setChecked(self.settings.get("device", "auto") == device_id)
             if device_id == "cuda" and not cuda_ok:
                 action.setEnabled(False)
-                action.setToolTip("torch reports no CUDA device")
+                action.setToolTip("CUDA requires an NVIDIA GPU, driver, and the CUDA-enabled runtime.")
             action.triggered.connect(lambda checked=False, d=device_id: self.set_device(d))
             self.device_group.addAction(action)
             self.device_menu.addAction(action)
             self.device_actions[device_id] = action
+        if os.name == "nt" and (
+            os.environ.get("NARRANEER_INSTALLED") == "1" or os.environ.get("NARRANEER_DEV_RUNTIME")
+        ):
+            self.options_menu.addAction(self._action("Set up NVIDIA GPU…", self._setup_nvidia_gpu))
 
         self.theme_menu = self.options_menu.addMenu("Theme")
         self.theme_group = QActionGroup(self)
@@ -1021,19 +1051,6 @@ class QtTTSApp(SubprojectsMixin, QMainWindow):
 
         # Workspace
         self.workspace_menu = bar.addMenu("&Workspace")
-        self.workspace_group = QActionGroup(self)
-        self.workspace_group.setExclusive(True)
-        self.workspace_actions: dict = {}
-        for name in WORKSPACE_NAMES:
-            action = QAction(name, self)
-            action.setCheckable(True)
-            action.triggered.connect(lambda checked=False, n=name: self.activate_workspace(n))
-            self.workspace_group.addAction(action)
-            self.workspace_menu.addAction(action)
-            self.workspace_actions[name] = action
-        self.workspace_menu.addSeparator()
-        self.reset_layout_action = self._action("Reset layout", self.reset_workspace)
-        self.workspace_menu.addAction(self.reset_layout_action)
 
     def _action(self, text: str, slot, shortcut=None) -> QAction:
         action = QAction(text, self)
@@ -1051,6 +1068,18 @@ class QtTTSApp(SubprojectsMixin, QMainWindow):
         except Exception:
             return False
 
+    def _setup_nvidia_gpu(self) -> None:
+        if self._cuda_available():
+            QMessageBox.information(self, "NVIDIA GPU ready",
+                                    "CUDA is available. Choose CUDA under Options → Device.")
+            return
+
+        from kokoro_hf.qt.cuda_setup import CudaSetupDialog
+
+        if CudaSetupDialog(self).exec():
+            QMessageBox.information(self, "NVIDIA GPU ready",
+                                    "Reopen Narraneer, then choose CUDA under Options → Device.")
+
     def _build_docks(self) -> None:
         self.transcript_dock = TranscriptDock(self)
         self.settings_dock = SettingsDock(self)
@@ -1059,6 +1088,7 @@ class QtTTSApp(SubprojectsMixin, QMainWindow):
         self.timeline_dock = TimelineDock(self)
         self.transport_dock = TransportDock(self)
         self.video_dock = VideoDock(self)
+        self.book_navigator_dock = BookNavigatorDock(self)
 
         self.timeline_dock.batchGenerationProgress.connect(self.on_batch_generation_progress)
         self.timeline_dock.batchGenerationFinished.connect(self.on_batch_generation_finished)
@@ -1067,6 +1097,9 @@ class QtTTSApp(SubprojectsMixin, QMainWindow):
         self.transport_dock.playRequested.connect(self.transport.play)
         self.transport_dock.pauseRequested.connect(self.transport.pause)
         self.transport_dock.stopRequested.connect(self.transport.stop)
+        self.transport_dock.rewindRequested.connect(self.transport.rewind)
+        self.transport_dock.playbackRateChanged.connect(self.transport.set_playback_rate)
+        self.transport_dock.playSelectionRequested.connect(self.play_selection)
         self.transport_dock.loopToggled.connect(self._on_loop_toggled)
         self.transport_dock.monitorChanged.connect(self.set_monitor_mode)
 
@@ -1083,18 +1116,16 @@ class QtTTSApp(SubprojectsMixin, QMainWindow):
 
         self.arrange_docks_default()
 
-    def arrange_docks_default(self, *, arrangement: bool = False) -> None:
-        """Build the selected workspace's dock layout from scratch."""
+    def arrange_docks_default(self) -> None:
+        """Build the Arrangement dock layout from scratch."""
         for dock in self._all_docks():
             self.removeDockWidget(dock)
 
         top = Qt.DockWidgetArea.TopDockWidgetArea
-        bottom = Qt.DockWidgetArea.LeftDockWidgetArea
-        editing = bottom if arrangement else top
+        editing = Qt.DockWidgetArea.LeftDockWidgetArea
         self.addDockWidget(editing, self.transcript_dock)
         self.addDockWidget(editing, self.settings_dock)
-        if arrangement:
-            self.splitDockWidget(self.transcript_dock, self.settings_dock, Qt.Orientation.Horizontal)
+        self.splitDockWidget(self.transcript_dock, self.settings_dock, Qt.Orientation.Horizontal)
         for dock in (self.fx_dock, self.lexicon_dock):
             self.addDockWidget(editing, dock)
             self.tabifyDockWidget(self.settings_dock, dock)
@@ -1108,58 +1139,41 @@ class QtTTSApp(SubprojectsMixin, QMainWindow):
         # Load Video raises it.
         self.addDockWidget(editing, self.video_dock)
         self.tabifyDockWidget(self.settings_dock, self.video_dock)
-        if arrangement:
-            self.addDockWidget(top, self.transport_dock)
-            self.splitDockWidget(self.transport_dock, self.timeline_dock, Qt.Orientation.Vertical)
-        else:
-            self.addDockWidget(bottom, self.timeline_dock)
-            self.addDockWidget(bottom, self.transport_dock)
-            self.splitDockWidget(self.timeline_dock, self.transport_dock, Qt.Orientation.Horizontal)
+        self.addDockWidget(editing, self.book_navigator_dock)
+        self.tabifyDockWidget(self.settings_dock, self.book_navigator_dock)
+        self.addDockWidget(top, self.transport_dock)
+        self.splitDockWidget(self.transport_dock, self.timeline_dock, Qt.Orientation.Vertical)
+        self.transport_dock.set_compact(True)
 
         for dock in self._all_docks():
             dock.setFloating(False)
             dock.setVisible(True)
         self.settings_dock.raise_()
-        self.apply_default_proportions(arrangement=arrangement)
+        self.apply_default_proportions()
 
-    def apply_default_proportions(self, *, arrangement: bool = False) -> None:
+    def apply_default_proportions(self) -> None:
         """Size the docks once the layout is active, including on first show."""
         width = max(self.width(), 800)
         height = max(self.height(), 600)
-        if arrangement:
-            transport_h = self.transport_dock.minimumSizeHint().height()
-            editing_h = int(height * 0.38)
-            self.resizeDocks([self.transcript_dock, self.settings_dock],
-                             [int(width * 0.60), int(width * 0.40)], Qt.Orientation.Horizontal)
-            self.resizeDocks([self.transport_dock, self.timeline_dock, self.transcript_dock],
-                             [transport_h, height - editing_h - transport_h, editing_h],
-                             Qt.Orientation.Vertical)
-            return
-        left_w, right_w = int(width * 0.65), int(width * 0.35)
-        top_h, bottom_h = int(height * 0.65), int(height * 0.35)
-        self.resizeDocks([self.transcript_dock, self.settings_dock], [left_w, right_w], Qt.Orientation.Horizontal)
-        self.resizeDocks([self.timeline_dock, self.transport_dock], [left_w, right_w], Qt.Orientation.Horizontal)
-        self.resizeDocks([self.transcript_dock, self.timeline_dock], [top_h, bottom_h], Qt.Orientation.Vertical)
-
-    def apply_simple_proportions(self) -> None:
-        """Workspace > Simple: the timeline is hidden, so the bottom row only
-        needs the transport's three rows."""
-        height = max(self.height(), 600)
-        bottom_h = 140
-        self.resizeDocks([self.transcript_dock, self.transport_dock], [height - bottom_h, bottom_h],
+        transport_h = self.transport_dock.minimumSizeHint().height()
+        editing_h = int(height * 0.38)
+        self.resizeDocks([self.transcript_dock, self.settings_dock],
+                         [int(width * 0.60), int(width * 0.40)], Qt.Orientation.Horizontal)
+        self.resizeDocks([self.transport_dock, self.timeline_dock, self.transcript_dock],
+                         [transport_h, height - editing_h - transport_h, editing_h],
                          Qt.Orientation.Vertical)
 
     def showEvent(self, event) -> None:  # noqa: N802 (Qt override)
         super().showEvent(event)
         if not getattr(self, "_shown_once", False):
             self._shown_once = True
-            if hasattr(self, "workspaces") and self.workspaces.saved(self.workspaces.active) is None:
-                QTimer.singleShot(0, lambda: self.workspaces.apply_default(self.workspaces.active))
+            if hasattr(self, "workspaces") and not self.workspaces.restored:
+                QTimer.singleShot(0, self.apply_default_proportions)
 
     def _all_docks(self) -> list:
         docks = [self.transcript_dock, self.settings_dock, self.fx_dock, self.lexicon_dock,
                  self.mixing_dock, self.voice_clone_dock, self.timeline_dock, self.transport_dock,
-                 self.video_dock]
+                 self.video_dock, self.book_navigator_dock]
         return [d for d in docks if d is not None]
 
     def _build_shortcuts(self) -> None:
@@ -1302,6 +1316,8 @@ class QtTTSApp(SubprojectsMixin, QMainWindow):
         self._timeline_timer.stop()
         if self.timeline_dock is not None:
             self.timeline_dock.refresh()
+        if getattr(self, "book_navigator_dock", None) is not None:
+            self.book_navigator_dock.refresh()
         self._schedule_timer.start()
         self._prewarm_renders()
         if self.transcript_dock is not None:
@@ -1479,6 +1495,15 @@ class QtTTSApp(SubprojectsMixin, QMainWindow):
         variant_voice = self._variant_voice(clip, project)
         if variant_voice:
             config["voice"] = variant_voice
+        elif getattr(character := project.document.get_character(clip.character_id), "voice_version", None):
+            store = getattr(backend, "voice_store", None)
+            version = character.voice_version
+            if store is not None and hasattr(store, "find_wav"):
+                versioned = store.find_wav(f"{config.get('voice', '')}@{version}", project.project_dir)
+                if versioned:
+                    # Audio8 accepts an absolute reference path; its matching
+                    # .txt sidecar keeps the pinned transcript with the WAV.
+                    config["voice"] = versioned
         config["project_dir"] = project.project_dir
         config["take"] = int(clip.overrides.get("take", 0) or 0)
         return config
@@ -2086,6 +2111,7 @@ class QtTTSApp(SubprojectsMixin, QMainWindow):
             self.mixing_dock = None
         if wants and self.mixing_dock is None:
             self.mixing_dock = MixingDock(self)
+            self.mixing_dock.toggleViewAction().toggled.connect(self.schedule_save)
             self._place_voices_dock(self.mixing_dock)
         elif not wants and self.mixing_dock is not None:
             self._drop_voices_dock(self.mixing_dock)
@@ -2101,6 +2127,7 @@ class QtTTSApp(SubprojectsMixin, QMainWindow):
             self.voice_clone_dock = None
         if wants and self.voice_clone_dock is None:
             self.voice_clone_dock = VoiceCloneDock(self)
+            self.voice_clone_dock.toggleViewAction().toggled.connect(self.schedule_save)
             self._place_voices_dock(self.voice_clone_dock)
         elif not wants and self.voice_clone_dock is not None:
             self._drop_voices_dock(self.voice_clone_dock)
@@ -2113,6 +2140,7 @@ class QtTTSApp(SubprojectsMixin, QMainWindow):
         delete runs it would still be a child answering to "dock_voices",
         and a layout restore could place it instead of the editor now
         shown."""
+        self.settings["voices_panel_visible"] = not dock.isHidden()
         self.removeDockWidget(dock)
         dock.setParent(None)
         dock.deleteLater()
@@ -2124,16 +2152,50 @@ class QtTTSApp(SubprojectsMixin, QMainWindow):
         dock.setWindowTitle("Voices")
         dock.setObjectName("dock_voices")
         self.addDockWidget(self.dockWidgetArea(self.settings_dock), dock)
-        self.tabifyDockWidget(self.lexicon_dock, dock)
+        self.tabifyDockWidget(self.settings_dock, dock)
+        dock.setVisible(self.settings.get("voices_panel_visible", True))
         if self.settings_dock is not None:
             self.settings_dock.raise_()
 
     # --- Workspace ----------------------------------------------------------
 
-    def activate_workspace(self, name: str) -> None:
-        self.workspaces.activate(name)
-        self._sync_workspace_actions()
-        self.schedule_save()
+    def _build_workspace_actions(self) -> None:
+        self._workspace_panels = {
+            "Transport": self.transport_dock,
+            "Timeline": self.timeline_dock,
+            "Transcript": self.transcript_dock,
+            "Settings": self.settings_dock,
+            "Audio FX": self.fx_dock,
+            "Lexicon": self.lexicon_dock,
+            "Voices": None,
+            "Video": self.video_dock,
+            "Book": self.book_navigator_dock,
+        }
+        self.workspace_actions = {}
+        for name, dock in self._workspace_panels.items():
+            if dock is not None:
+                dock.toggleViewAction().toggled.connect(self.schedule_save)
+            action = QAction(name, self, checkable=True)
+            action.triggered.connect(lambda checked, panel=name: self._set_panel_visible(panel, checked))
+            self.workspace_menu.addAction(action)
+            self.workspace_actions[name] = action
+        self.workspace_menu.addSeparator()
+        self.reset_layout_action = self._action("Reset layout", self.reset_workspace)
+        self.workspace_menu.addAction(self.reset_layout_action)
+        self.workspace_menu.aboutToShow.connect(self._sync_workspace_actions)
+
+    def _workspace_dock(self, name: str):
+        if name == "Voices":
+            return self.mixing_dock or self.voice_clone_dock
+        return self._workspace_panels[name]
+
+    def _set_panel_visible(self, name: str, visible: bool) -> None:
+        dock = self._workspace_dock(name)
+        if dock is not None:
+            dock.setVisible(visible)
+            if visible:
+                dock.raise_()
+            self.schedule_save()
 
     def reset_workspace(self) -> None:
         self.workspaces.reset()
@@ -2142,7 +2204,10 @@ class QtTTSApp(SubprojectsMixin, QMainWindow):
 
     def _sync_workspace_actions(self) -> None:
         for name, action in self.workspace_actions.items():
-            action.setChecked(name == self.workspaces.active)
+            dock = self._workspace_dock(name)
+            action.setEnabled(dock is not None)
+            # Inactive tabs still belong to the workspace.
+            action.setChecked(dock is not None and not dock.isHidden())
 
     # --- File menu ----------------------------------------------------------
 
@@ -2170,6 +2235,10 @@ class QtTTSApp(SubprojectsMixin, QMainWindow):
         else:
             self.welcome_dialog.open()
         return self.welcome_dialog
+
+    def show_audiobook_setup(self) -> None:
+        dialog = self.show_welcome()
+        dialog.review_ebook_btn.setFocus()
 
     def show_welcome_if_enabled(self) -> WelcomeDialog | None:
         """The launch-time trigger; `main.py` is its only caller, so the
@@ -2396,6 +2465,40 @@ class QtTTSApp(SubprojectsMixin, QMainWindow):
 
         self._close_current_project(_start)
 
+    def open_practice_book(self) -> None:
+        """Create and render Narraneer's redistributable offline practice book."""
+        practice_text = (
+            "The lantern glowed beside the window.\n\n"
+            "A quiet footstep crossed the hall.\n\n"
+            "Outside, the first light touched the rooftops."
+        )
+
+        def build():
+            document = project_io.new_document_from(self.character_library, self.settings)
+            practice = Character.from_preset_dict(
+                "Practice narrator", {"voice": "dummy", "speed": 1.0}, backend_id="dummy"
+            )
+            document.characters.append(practice)
+            document.replace_text(0, len(document.text), len(practice_text), practice_text)
+            cursor = 0
+            for passage in practice_text.split("\n\n"):
+                start = cursor
+                end = start + len(passage)
+                document.assign_character_to_range(start, end, practice.id)
+                cursor = end + 2
+            self.project_settings = {"metadata": {"title": "Narraneer Offline Practice Book",
+                                                   "author": "Narraneer"}}
+            self._begin_untitled_project_dir(document)
+            self._switch_document(document, None)
+            self._evict_other_project_dirs()
+            if self.editor is not None:
+                self.editor.load_text(document.text)
+            self.schedule_save()
+            self.set_status("Offline practice book ready. Rendering test audio…", "busy")
+            self.timeline_dock.generate_dirty_clips_requested()
+
+        self._close_current_project(build)
+
     # -- open -----------------------------------------------------------------
 
     def open_project(self, path: str) -> None:
@@ -2435,7 +2538,7 @@ class QtTTSApp(SubprojectsMixin, QMainWindow):
             lines.append(f"They were made on {theirs}.")
         changed = not project_io.session_matches_file(session, info)
         if changed:
-            lines.append("The file was changed outside KokoroHF since.")
+            lines.append("The file was changed outside Narraneer since.")
         box = QMessageBox(self)
         box.setWindowTitle("Recover project")
         box.setText("\n".join(lines))
@@ -2564,6 +2667,23 @@ class QtTTSApp(SubprojectsMixin, QMainWindow):
             self.set_status(f"Opened {project_io.project_title(info.path)}.")
         if project_io.video_settings(self.root.project_settings) is not None and self.video_path() is None:
             self._offer_video_relink()
+        QTimer.singleShot(0, self._offer_interrupted_render)
+
+    def _offer_interrupted_render(self) -> None:
+        """Offer the saved batch only after the project and docks are live."""
+        if self.is_busy() or self.timeline_dock is None:
+            return
+        count = len(self.timeline_dock.interrupted_render_queue(self.level))
+        if not count:
+            return
+        box = QMessageBox(self)
+        box.setWindowTitle("Resume audiobook rendering?")
+        box.setText(f"Narraneer found {count} unfinished clip(s) from an interrupted render.")
+        resume = box.addButton("Resume render", QMessageBox.ButtonRole.AcceptRole)
+        box.addButton("Later", QMessageBox.ButtonRole.RejectRole)
+        box.exec()
+        if box.clickedButton() is resume:
+            self.timeline_dock.resume_interrupted_render(self.level)
 
     def _open_json_project(self, path: str) -> None:
         """TB6: a 4.0-preview `.json` project opens, gets a project id and a dir,
@@ -2741,8 +2861,7 @@ class QtTTSApp(SubprojectsMixin, QMainWindow):
             "offset_s": block["offset_s"] if block else 0.0,
         }
         self._sync_video_dock()
-        if self.video_dock is not None and self.workspaces.active != SIMPLE:
-            self.video_dock.show()
+        if self.video_dock is not None and not self.video_dock.isHidden():
             self.video_dock.raise_()
         self.schedule_save()
         self.set_status(f"Reference video: {os.path.basename(path)}.")
@@ -3269,6 +3388,27 @@ class QtTTSApp(SubprojectsMixin, QMainWindow):
         self.transport_dock.set_busy(False)
         self.transport_dock.set_progress_value(100 if success else 0)
         self.set_status(message, "success" if success else "error")
+        if success:
+            path = getattr(self, "_last_export_path", "")
+            box = QMessageBox(self)
+            box.setWindowTitle("Export complete")
+            box.setText(message)
+            open_button = box.addButton("Open output folder", QMessageBox.ButtonRole.ActionRole)
+            box.addButton(QMessageBox.StandardButton.Close)
+            # Do not block the GUI thread with exec(): export completion can
+            # arrive from the worker callback, and a modal dialog makes both
+            # headless test runs and the app feel frozen until it is clicked.
+            self._export_message_box = box
+
+            def _export_dialog_finished(_result):
+                if box.clickedButton() is open_button and path:
+                    QDesktopServices.openUrl(QUrl.fromLocalFile(os.path.dirname(os.path.abspath(path))))
+                if getattr(self, "_export_message_box", None) is box:
+                    self._export_message_box = None
+                box.deleteLater()
+
+            box.finished.connect(_export_dialog_finished)
+            box.open()
 
     def project_sample_rate(self) -> int:
         """The mix rate for transport and export: the highest output rate
@@ -3292,6 +3432,65 @@ class QtTTSApp(SubprojectsMixin, QMainWindow):
         finally:
             self._characters_dialog = None
 
+    def _checkpoint_store(self, project=None) -> dict:
+        project = project or self.focus
+        return project.project_settings.setdefault("checkpoints", {})
+
+    def create_checkpoint(self) -> None:
+        """Save a named, asset-referencing snapshot of the active project."""
+        name, accepted = QInputDialog.getText(self, "Create checkpoint", "Checkpoint name:")
+        name = name.strip()
+        if not accepted or not name:
+            return
+        from kokoro_hf.daw.serialization import document_to_dict
+
+        store = self._checkpoint_store()
+        store[name] = {
+            "created": time.time(),
+            "document": document_to_dict(self.document),
+        }
+        self.schedule_save()
+        self.set_status(f"Checkpoint saved: {name}.", "success")
+
+    def restore_checkpoint(self) -> None:
+        store = self._checkpoint_store()
+        choices = sorted(store)
+        if not choices:
+            QMessageBox.information(self, "Restore checkpoint", "This project has no checkpoints yet.")
+            return
+        name, accepted = QInputDialog.getItem(self, "Restore checkpoint", "Checkpoint:", choices, 0, False)
+        if not accepted:
+            return
+        snapshot = store.get(name) or {}
+        after = snapshot.get("document")
+        if not isinstance(after, dict):
+            QMessageBox.warning(self, "Restore checkpoint", "That checkpoint is incomplete.")
+            return
+        answer = QMessageBox.question(
+            self, "Restore checkpoint",
+            f"Restore '{name}'? Current transcript edits and clip settings will be undoable, but newer edits will be replaced.",
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        from kokoro_hf.daw.serialization import document_to_dict
+
+        project = self.focus
+        project.document.undo_stack.push(
+            RestoreDocumentSnapshotCommand(document_to_dict(project.document), after)
+        )
+        self._install_segment_key_fn(project)
+        if project.parent_id is not None:
+            self._install_nested_state_fn(project)
+            self._resolve_child_characters(project)
+        else:
+            self._install_nested_state_fn(self.root)
+        project.dirty = True
+        project.state_cache = None
+        self._refresh_focus_docks()
+        self.refresh_timeline()
+        self.schedule_save()
+        self.set_status(f"Restored checkpoint: {name}.", "success")
+
     def on_characters_changed(self) -> None:
         if self.editor is not None:
             self.editor.rehighlight()
@@ -3303,6 +3502,23 @@ class QtTTSApp(SubprojectsMixin, QMainWindow):
     # --- engine callbacks (queued automatically across threads - see signals.py) -
 
     def on_engine_status(self, msg: str, is_error: bool) -> None:
+        if msg.startswith("Audio8:") and self.transport_dock is not None:
+            loading = not is_error and not msg.startswith("Audio8: model ready")
+            self.transport_dock.set_model_loading(loading)
+            dialog = getattr(self, "_audio8_loading_dialog", None)
+            if loading:
+                if dialog is None:
+                    dialog = QProgressDialog(self)
+                    dialog.setWindowTitle("Preparing Audio8")
+                    dialog.setCancelButton(None)
+                    dialog.setRange(0, 0)
+                    dialog.setMinimumDuration(0)
+                    dialog.setMinimumWidth(380)
+                    self._audio8_loading_dialog = dialog
+                dialog.setLabelText(msg)
+                dialog.show()
+            elif dialog is not None:
+                dialog.hide()
         self.set_status(msg, "error" if is_error else "info")
         if is_error and "pip install" in msg:
             QMessageBox.critical(self, "Missing Dependencies", msg)
@@ -3319,6 +3535,11 @@ class QtTTSApp(SubprojectsMixin, QMainWindow):
             # The next stale subproject, once this job's handler is done.
             QTimer.singleShot(0, self._advance_subproject_queue)
         self.transport_dock.set_busy(is_running)
+        if not is_running:
+            for backend in self._backends.values():
+                backend.resume_render()
+            self._render_paused = False
+            self.transport_dock.set_render_paused(False)
         self.settings_dock.volume_spin.setEnabled(not is_running)
         self.settings_dock.pitch_spin.setEnabled(not is_running)
         if not is_running:
@@ -3327,13 +3548,47 @@ class QtTTSApp(SubprojectsMixin, QMainWindow):
 
     # --- preview -----------------------------------
 
+    def render_pause_available(self) -> bool:
+        timeline = getattr(self, "timeline_dock", None)
+        return bool(self.is_busy() and getattr(timeline, "_batch_started_at", None) is not None)
+
+    def toggle_render_pause(self) -> None:
+        if not self.render_pause_available():
+            return
+        self._render_paused = not self._render_paused
+        for backend in self._backends.values():
+            (backend.pause_render if self._render_paused else backend.resume_render)()
+        self.transport_dock.set_render_paused(self._render_paused)
+        self.set_status(
+            "Render paused after the active clip; resume when ready." if self._render_paused
+            else "Render resumed.",
+            "busy",
+        )
+
+    def preview_queue_available(self) -> bool:
+        """Whether the current busy job has a safe render-batch boundary."""
+        timeline = getattr(self, "timeline_dock", None)
+        return bool(self.is_busy() and getattr(timeline, "_batch_started_at", None) is not None)
+
     def preview_conversion(self) -> None:
+        if self.is_busy():
+            if self.preview_queue_available():
+                self._queued_preview = self._capture_preview_request()
+                self.set_status("Preview queued; it will run when this render batch finishes.", "busy")
+            else:
+                self.set_status("Finish or cancel the current job before previewing.", "warning")
+            return
+        request = self._capture_preview_request()
+        if request is not None:
+            self._start_preview(request)
+
+    def _capture_preview_request(self) -> dict | None:
         if isinstance(self.backend, MissingBackend):
             self.set_status(f"{self.backend.message}: nothing to preview with.", "warning")
-            return
+            return None
         if not self.backend.is_ready():
             QMessageBox.information(self, "Wait", "Engine is initializing... please wait 2 seconds and try again.")
-            return
+            return None
 
         editor = self.editor
         cursor = editor.textCursor()
@@ -3366,28 +3621,191 @@ class QtTTSApp(SubprojectsMixin, QMainWindow):
             extra_config.update(self.fx_dock.project_fx_state())
 
         tmp_path = os.path.join(tempfile.gettempdir(), "kokoro_preview.wav")
-        self.set_status("Generating preview...", "busy")
+        location = str(extra_config.get("render_location", "local")).lower()
+        device = str(extra_config.get("device", self.settings.get("device", "auto"))).lower()
+        backend_label = self.backend.display_name
+        if location == "space":
+            backend_label += " · Hugging Face Space"
+        elif device in ("cuda", "gpu"):
+            backend_label += " · CUDA"
+        else:
+            backend_label += " · CPU"
+        return {
+            "backend": self.backend,
+            "preview_text": preview_text,
+            "voice": state["voice"],
+            "speed": state["speed"],
+            "tmp_path": tmp_path,
+            "extra_config": extra_config,
+            "lang_code": state["lang_code"],
+            "backend_label": backend_label,
+        }
+
+    def _start_preview(self, request: dict) -> None:
+        backend = request["backend"]
+        preview_text = request["preview_text"]
+        voice = request["voice"]
+        speed = request["speed"]
+        tmp_path = request["tmp_path"]
+        extra_config = request["extra_config"]
+        lang_code = request["lang_code"]
+        backend_label = request["backend_label"]
+        started = time.monotonic()
+        self.set_status(f"Generating preview ({backend_label})...", "busy")
 
         def _done(future):
+            elapsed = time.monotonic() - started
             try:
                 success = future.result()
-                payload = tmp_path if success else "Preview failed."
+                payload = tmp_path if success else f"{backend_label} preview failed after {elapsed:.1f}s."
             except Exception as e:
                 success = False
-                payload = f"Preview error: {e}"
+                payload = f"{backend_label} preview failed after {elapsed:.1f}s: {e}"
+            if success:
+                self.set_status(f"{backend_label} preview ready in {elapsed:.1f}s.", "success")
             self.previewFinished.emit(success, payload)
 
-        future = self.backend.preview(preview_text, state["voice"], state["speed"], tmp_path,
-                                      extra_config, lang_code=state["lang_code"])
+        future = backend.preview(preview_text, voice, speed, tmp_path,
+                                 extra_config, lang_code=lang_code)
         future.add_done_callback(_done)
 
     def _on_preview_finished(self, success: bool, payload: str) -> None:
         if success:
-            self.set_status("Playing preview...", "success")
-            playback.play(payload)
-            QTimer.singleShot(3000, lambda: self.set_status("Ready"))
+            try:
+                self.set_status("Playing preview...", "success")
+                playback.play(payload)
+                QTimer.singleShot(3000, lambda: self.set_status("Ready"))
+            except Exception as error:
+                # A renderer can report success just before a file is moved
+                # or cleaned up. Do not strand a queued chapter batch when
+                # the optional desktop playback step fails.
+                self.set_status(f"Preview rendered, but playback failed: {error}", "warning")
         else:
             self.set_status(payload, "error")
+        resume = self._resume_after_preview
+        self._resume_after_preview = None
+        if resume is not None:
+            QTimer.singleShot(0, resume)
+
+    def record_clip_pickup(self, clip_id: str) -> bool:
+        """Record, audition, and apply a replacement for one timeline clip."""
+        if self.is_busy():
+            self.set_status("Finish or cancel the current job before recording a pickup.", "warning")
+            return False
+        clip = self.document.get_clip(clip_id)
+        if clip is None or clip.is_nested or clip.is_bed or self.document.clip_extent(clip_id) is None:
+            return False
+        text = self.document.clip_text(clip)
+        if not text.strip():
+            self.set_status("That clip has no text to record.", "warning")
+            return False
+        from kokoro_hf.qt.reference_recording import ReferenceRecordingDialog
+
+        def pickup_pre_roll():
+            self.flush_updates()
+            placed = self.current_arrangement().by_clip_id().get(clip_id)
+            if placed is not None:
+                self.transport.play_from_range(max(0.0, placed.start_s - 0.25), placed.start_s, pre_roll_s=0.0)
+
+        descriptor, temporary = tempfile.mkstemp(prefix="narraneer-pickup-", suffix=".wav")
+        os.close(descriptor)
+        try:
+            dialog = ReferenceRecordingDialog(
+                temporary, self, title="Record pickup",
+                prompt=f"Read this replacement for the selected clip:\n\n{text}",
+                max_seconds=120, use_label="Apply pickup", pre_roll=pickup_pre_roll,
+            )
+            if dialog.exec() != QDialog.DialogCode.Accepted or not os.path.isfile(temporary):
+                return False
+            return self.apply_clip_pickup(clip_id, temporary)
+        finally:
+            try:
+                os.unlink(temporary)
+            except OSError:
+                pass
+
+    def import_clip_pickup(self, clip_id: str) -> bool:
+        """Import an already-recorded WAV/AIFF/FLAC as a clip replacement."""
+        clip = self.document.get_clip(clip_id)
+        if clip is None or self.is_busy():
+            return False
+        path, _ = QFileDialog.getOpenFileName(self, "Import pickup", "", project_io.AUDIO_FILTER)
+        return bool(path) and self.apply_clip_pickup(clip_id, path)
+
+    def apply_clip_pickup(self, clip_id: str, path: str) -> bool:
+        """Copy a pickup into the project and commit one undoable replacement."""
+        if self.is_busy():
+            return False
+        clip = self.document.get_clip(clip_id)
+        if clip is None or clip.is_nested or clip.is_bed:
+            return False
+        try:
+            import soundfile as sf
+            info = sf.info(path)
+            duration = float(info.frames / info.samplerate)
+            if info.channels != 1 or duration <= 0.0 or duration > 120.0:
+                raise ValueError("pickup must be mono and between 0 and 120 seconds")
+            stored = project_io.import_audio_file(path, self.project_dir)
+        except (OSError, RuntimeError, ValueError) as error:
+            self.set_status(f"Could not import pickup: {error}", "error")
+            return False
+        source, entry = source_entry(stored)
+        self.document.undo_stack.push(ReplaceClipWithPickupCommand(clip_id, stored, duration, source, entry))
+        if self.editor is not None:
+            self.editor.rehighlight()
+        self.schedule_save()
+        self.refresh_timeline()
+        self.selection.select_clip(clip_id)
+        QTimer.singleShot(100, lambda: self.play_clip_context(clip_id))
+        self.set_status("Pickup applied. The previous generated audio remains available as a take.", "success")
+        return True
+
+    def apply_selection_repair(self, start: int, end: int) -> bool:
+        """Split one generated clip around a selection and regenerate only it.
+
+        The dialog calls this only after the user has had an opportunity to
+        audition the selection. Surrounding clips retain their existing takes;
+        the new middle clip is the only one dispatched for generation.
+        """
+        if self.is_busy() or end <= start:
+            return False
+        left = self.document.clip_covering(start)
+        right = self.document.clip_covering(end - 1)
+        if (left is None or left is not right or left.source != "generated"
+                or left.is_nested or left.is_bed):
+            self.set_status("Select text inside one generated clip to repair it.", "warning")
+            return False
+        extent = self.document.clip_extent(left.id)
+        if extent is None or not extent[0] <= start < end <= extent[1]:
+            return False
+        if end < extent[1]:
+            self.document.undo_stack.push(SplitClipAtCommand(left.id, end))
+        if start > extent[0]:
+            target = self.document.clip_covering(start)
+            if target is None:
+                return False
+            self.document.undo_stack.push(SplitClipAtCommand(target.id, start))
+        target = self.document.clip_covering(start)
+        if target is None:
+            return False
+        self.schedule_save()
+        self.editor.load_text(self.document.text)
+        self.selection.select_clip(target.id)
+        self.refresh_timeline()
+        self.timeline_dock.on_generate_clip_requested(target.id, regenerate=True)
+        self.set_status("Regenerating the selected passage; surrounding clips were kept.", "busy")
+        return True
+
+    def approve_clip(self, clip_id: str) -> bool:
+        """Approve the active take together with its spoken-input fingerprint."""
+        clip = self.document.get_clip(clip_id)
+        if clip is None or clip.is_nested or clip.is_bed or not clip.segments:
+            return False
+        fingerprint = approval.capture(self.document, clip, self._assemble_clip_config(clip))
+        self.document.undo_stack.push(ApproveClipCommand(clip_id, fingerprint))
+        self.schedule_save()
+        self.refresh_timeline()
+        return True
 
     # --- start/cancel ------------------------------
 
@@ -3442,9 +3860,19 @@ class QtTTSApp(SubprojectsMixin, QMainWindow):
             detail = f"Generated {completed}/{total} clips"
         else:
             detail = f"Generating {total} clip(s)..."
-        self.transport_dock.set_progress(percent, detail)
+        started = getattr(self.timeline_dock, "_batch_started_at", None)
+        elapsed = max(0.0, time.monotonic() - started) if started is not None else None
+        eta = None
+        if elapsed is not None and completed > 0 and total > completed:
+            eta = format_duration(elapsed * (total - completed) / completed)
+        if self._book_queue_started_at is not None:
+            self._book_queue_progress(completed / total if total else 0.0, detail)
+        else:
+            self.transport_dock.set_progress(percent, detail, elapsed=elapsed, eta=eta)
 
     def on_batch_generation_finished(self, succeeded: int, failed: int, failed_clip_ids: list) -> None:
+        if hasattr(self.timeline_dock, "_batch_started_at"):
+            self.timeline_dock._batch_started_at = None
         total = succeeded + failed
         if failed == 0:
             self.set_status(f"Generated {succeeded} clip(s).", "success")
@@ -3454,22 +3882,53 @@ class QtTTSApp(SubprojectsMixin, QMainWindow):
             self.set_status(f"Generated {succeeded} of {total} clips ({failed} failed)", "warning")
         self._rebuild_transport_schedule()
         project, self._nested_after_batch = self._nested_after_batch, None
-        if project is not None:
-            self.generate_stale_subprojects(project)
+
+        def continue_queue():
+            if project is not None:
+                self.generate_stale_subprojects(project)
+
+        queued = self._queued_preview
+        self._queued_preview = None
+        if queued is not None:
+            self._resume_after_preview = continue_queue
+            QTimer.singleShot(0, lambda queued=queued: self._start_preview(queued))
+        else:
+            continue_queue()
 
     def auto_split_and_generate(self) -> None:
-        """Generate menu > "Auto-split then generate": turns every
-        `[Speaker:FX]:`-tagged span (and, with "Split by paragraph" on,
-        each span's paragraphs) into clips, then batch-generates them. A
-        tag's FX name becomes the clip's `overrides["fx_preset"]` when that
-        preset exists (grill TE12)."""
+        if self.auto_split(from_transcript=False):
+            self.timeline_dock.generate_dirty_clips_requested()
+
+    def review_auto_split(self) -> bool:
+        """Review proposed auto-split boundaries before applying them."""
+        return self.auto_split(from_transcript=True, review=True)
+
+    def auto_split(self, from_transcript: bool = True, review: bool = False) -> bool:
+        """Apply the transcript's speaker, paragraph, pause and FX rules."""
         if self.is_busy():
             QMessageBox.warning(self, "Busy", "Finish or cancel the current job before auto-splitting.")
-            return
+            return False
 
         triples, unmatched = plan_auto_split_clips(
-            self.document, split_by_paragraph=self.settings.get("auto_split_by_paragraph", False)
+            self.document,
+            split_by_paragraph=self.settings.get("auto_split_by_paragraph", False),
+            split_by_sentence=self.settings.get("auto_split_by_sentence", False),
         )
+        if from_transcript and not unmatched and self.document.text.strip():
+            from kokoro_hf.daw.auto_split import _carve_pauses, _paragraph_ranges, _sentence_ranges
+            from kokoro_hf.engine.text_extraction import find_character_fx_spans
+
+            character = self.active_character() if not find_character_fx_spans(self.document.text) else None
+            if character is not None:
+                cursor = self.editor.textCursor()
+                start, end = (cursor.selectionStart(), cursor.selectionEnd()) if cursor.hasSelection() else (0, len(self.document.text))
+                splitter = _paragraph_ranges if self.settings.get("auto_split_by_paragraph", False) else (
+                    _sentence_ranges if self.settings.get("auto_split_by_sentence", False) else _paragraph_ranges
+                )
+                paragraphs = [(lo, hi, character.id) for lo, hi in
+                              splitter(self.document.text[start:end], start)
+                              if not self.document.overlaps_nested(lo, hi)]
+                triples, _ = _carve_pauses(self.document.text, paragraphs)
 
         if unmatched:
             names = ", ".join(sorted(set(unmatched)))
@@ -3480,7 +3939,7 @@ class QtTTSApp(SubprojectsMixin, QMainWindow):
 
         if not triples:
             QMessageBox.information(self, "Nothing to split", "No taggable text found to auto-split.")
-            return
+            return False
 
         gaps = plan_pause_gaps(self.document, triples)
         tag_fx = plan_tag_fx(self.document, triples)
@@ -3491,17 +3950,42 @@ class QtTTSApp(SubprojectsMixin, QMainWindow):
                 self, "Unknown FX presets",
                 f"No FX preset found for: {', '.join(missing_fx)}. Those clips use their character's FX.",
             )
+        if review:
+            from kokoro_hf.qt.auto_split_review import AutoSplitReviewDialog
+
+            names = {character.id: character.name for character in self.document.characters}
+            dialog = AutoSplitReviewDialog(self.document.text, triples, names, self)
+            if dialog.exec() != QDialog.DialogCode.Accepted:
+                return False
+            triples = dialog.selected_triples()
+            if not triples:
+                self.set_status("Auto-split review made no changes.", "info")
+                return False
+        created = 0
+        commands = []
         for start, end, character_id in triples:
+            existing = self.document.clip_covering(start)
+            if (existing is not None and existing.character_id == character_id
+                    and self.document.clip_extent(existing.id) == (start, end)):
+                continue
             fields = {"gap_before_s": gaps[start]} if start in gaps else None
             overrides = {"fx_preset": tag_fx[start]} if tag_fx.get(start) in known_fx else None
-            self.document.undo_stack.push(AssignCharacterCommand(start, end, character_id, clip_fields=fields,
-                                                                 clip_overrides=overrides))
+            commands.append(AssignCharacterCommand(start, end, character_id, clip_fields=fields,
+                                                   clip_overrides=overrides))
+            created += 1
+        if commands:
+            # Auto-split is one editorial operation: undo should restore the
+            # pre-split document in one step, even when many passages were
+            # created.
+            self.document.undo_stack.push(CompositeCommand(commands))
 
         self.editor.rehighlight()
         self.schedule_save()
         self.refresh_timeline()
+        if from_transcript:
+            self.set_status(f"Auto-split created clips for {created} passage(s).", "success" if created else "info")
 
-        self.timeline_dock.generate_dirty_clips_requested()
+        return True
 
     def start_conversion(self) -> None:
         text_data = self.editor.toPlainText().strip()
@@ -3759,6 +4243,109 @@ class QtTTSApp(SubprojectsMixin, QMainWindow):
         self.transport.play()
         return True
 
+    def play_selection(self) -> bool:
+        """Play the selected text/clip with a short pre-roll for review."""
+        if self.focus is not self.level:
+            return False
+        self.flush_updates()
+        if self._schedule_timer.isActive():
+            self._schedule_timer.stop()
+            self._rebuild_transport_schedule()
+        arrangement = self.current_arrangement()
+        ranges = []
+        selected_ids = tuple(getattr(self.selection, "selected_clip_ids", ()))
+        if selected_ids:
+            by_id = arrangement.by_clip_id()
+            ranges = [(by_id[cid].start_s, by_id[cid].end_s) for cid in selected_ids if cid in by_id]
+        elif self.selection.selected_range is not None:
+            start, end = self.selection.selected_range
+            by_id = arrangement.by_clip_id()
+            for clip in self.document.clips:
+                extent = self.document.clip_extent(clip.id)
+                placed = by_id.get(clip.id)
+                if extent and placed and extent[1] > start and extent[0] < end:
+                    ranges.append((placed.start_s, placed.end_s))
+        elif self.selection.selected_clip_id:
+            placed = arrangement.by_clip_id().get(self.selection.selected_clip_id)
+            if placed:
+                ranges.append((placed.start_s, placed.end_s))
+        if not ranges:
+            return False
+        start, end = min(r[0] for r in ranges), max(r[1] for r in ranges)
+        self.transport.play_from_range(start, end, pre_roll_s=0.25)
+        return True
+
+    def play_clip_context(self, clip_id: str, neighbors: int = 1) -> bool:
+        """Audition a clip with adjacent timeline clips around its splice."""
+        if self.focus is not self.level:
+            return False
+        self.flush_updates()
+        if self._schedule_timer.isActive():
+            self._schedule_timer.stop()
+            self._rebuild_transport_schedule()
+        ordered = list(self.current_arrangement().placed)
+        index = next((i for i, placed in enumerate(ordered) if placed.clip.id == clip_id), None)
+        if index is None:
+            return False
+        radius = max(0, int(neighbors))
+        lo = ordered[max(0, index - radius)].start_s
+        hi = ordered[min(len(ordered) - 1, index + radius)].end_s
+        self.transport.play_from_range(lo, hi, pre_roll_s=0.25)
+        return True
+
+    def play_clip_splice_context(self, clip_id: str, crossfade_s: float = 0.08) -> bool:
+        """Audition a clip with a temporary overlap into its predecessor.
+
+        This is deliberately transport-only: the project clips, takes, and
+        timeline positions are unchanged.  The temporary schedule is restored
+        as soon as playback stops, whether it finished normally or was
+        cancelled by the user.
+        """
+        if self.focus is not self.level:
+            return False
+        self.flush_updates()
+        if self._schedule_timer.isActive():
+            self._schedule_timer.stop()
+            self._rebuild_transport_schedule()
+        arrangement = self.current_arrangement()
+        ordered = list(arrangement.placed)
+        index = next((i for i, placed in enumerate(ordered) if placed.clip.id == clip_id), None)
+        if index is None:
+            return False
+        schedule = self.transport.loaded_clips()
+        target_items = [item for item in schedule if item.clip_id == clip_id]
+        if not target_items:
+            return False
+        target_start = min(item.start_s for item in target_items)
+        target_first = next(item for item in target_items if item.start_s == target_start)
+        previous_id = None
+        for placed in reversed(ordered[:index]):
+            if any(item.clip_id == placed.clip.id for item in schedule):
+                previous_id = placed.clip.id
+                break
+        previous_items = [item for item in schedule if item.clip_id == previous_id] if previous_id else []
+        previous_last = max(previous_items, key=lambda item: item.start_s) if previous_items else None
+        fade = max(0.01, min(0.5, float(crossfade_s)))
+        modified = []
+        for item in schedule:
+            changed = item
+            if item.clip_id == clip_id:
+                changed = replace(item, start_s=item.start_s - fade,
+                                  fade_in_s=max(float(item.fade_in_s or 0.0), fade)
+                                  if item is target_first else item.fade_in_s)
+            if previous_last is not None and item is previous_last:
+                changed = replace(changed, fade_out_s=max(float(changed.fade_out_s or 0.0), fade))
+            modified.append(changed)
+        self.transport.load(modified, sample_rate=self.project_sample_rate(),
+                            total_duration_s=arrangement.total_duration_s,
+                            duck_db=duck_db_setting(self.document))
+        self._splice_audition_active = True
+        lo = max(0.0, target_start - 0.25 - fade)
+        hi = min(self.transport.duration(), ordered[index].end_s + 0.25)
+        self.transport.play_from_range(lo, hi, pre_roll_s=0.0)
+        self.set_status("Auditioning pickup splice…", "busy")
+        return True
+
     # --- word alignment (phase 2, C1) ------------------------------------------
 
     def _engine_has_word_timing(self, clip) -> bool:
@@ -3845,6 +4432,9 @@ class QtTTSApp(SubprojectsMixin, QMainWindow):
         self.transport_dock.set_playing(state == "playing")
         if state != "playing":
             self.selection.set_playing_clip(None)
+            if getattr(self, "_splice_audition_active", False):
+                self._splice_audition_active = False
+                QTimer.singleShot(0, self._rebuild_transport_schedule)
 
     def _on_loop_toggled(self, checked: bool) -> None:
         self.transport.loop = checked

@@ -1,6 +1,6 @@
 """Render the Qt shell to a PNG without a display or a model.
 
-    python scripts/render_screenshot.py out.png [--theme dark] [--workspace Simple]
+    python scripts/render_screenshot.py out.png [--theme dark]
                                                  [--size 1600x1000] [--subproject] [--details]
 
 Builds a `QtTTSApp` against `tests.conftest.StubEngine` (no Kokoro, no
@@ -48,7 +48,7 @@ def _write_tone(path: str, seconds: float, freq: float, rate: int = 24000) -> No
     sf.write(path, data, rate)
 
 
-def build_app(workdir: str, theme_name: str, workspace: str, subproject: bool = False, details: bool = False):
+def build_app(workdir: str, theme_name: str, subproject: bool = False, details: bool = False):
     from tests.conftest import StubEngine  # noqa: E402
 
     import kokoro_engine
@@ -79,7 +79,6 @@ def build_app(workdir: str, theme_name: str, workspace: str, subproject: bool = 
 
     settings = qt_settings.load_settings(qt_app_module.CONFIG_FILE)
     settings["theme"] = theme_name
-    settings["active_workspace"] = workspace
     if details:
         settings["transcript_details"] = True
         settings["segment_target_words"] = 6
@@ -142,12 +141,9 @@ def build_app(workdir: str, theme_name: str, workspace: str, subproject: bool = 
 
 
 def main() -> None:
-    from kokoro_hf.qt.workspace import WORKSPACE_NAMES
-
     parser = argparse.ArgumentParser()
     parser.add_argument("out")
     parser.add_argument("--theme", default="light", choices=("light", "dark", "studio"))
-    parser.add_argument("--workspace", default="Advanced", choices=WORKSPACE_NAMES)
     parser.add_argument("--size", default="1600x1000")
     parser.add_argument("--subproject", action="store_true", help="show a subproject line, block and breadcrumb")
     parser.add_argument("--details", action="store_true", help="turn on Options > Transcript details")
@@ -156,9 +152,8 @@ def main() -> None:
 
     out = os.path.abspath(args.out)
     workdir = tempfile.mkdtemp(prefix="kokorohf_shot_")
-    qapp, app = build_app(workdir, args.theme, args.workspace, args.subproject, args.details)
+    qapp, app = build_app(workdir, args.theme, args.subproject, args.details)
     app.resize(width, height)
-    app.workspaces.apply_default(args.workspace)
     app.show()
     for _ in range(3):  # let the deferred showEvent proportion pass run
         qapp.processEvents()

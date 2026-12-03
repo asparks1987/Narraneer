@@ -23,7 +23,7 @@ permissions:
 
 jobs:
   prepare:
-    if: ${{ github.event_name != 'push' || (github.repository == 'asparks1987/KokoroHF' && !github.event.deleted) }}
+    if: ${{ github.event_name != 'push' || ((github.repository == 'asparks1987/KokoroHF' || github.repository == 'asparks1987/Narraneer') && !github.event.deleted) }}
     runs-on: ubuntu-latest
     outputs:
       commit: ${{ steps.release.outputs.commit }}
@@ -72,7 +72,7 @@ jobs:
       - name: Name this attempt's installer artifact
         id: artifact
         shell: pwsh
-        run: '"name=kokorohf-windows-installer-$env:GITHUB_RUN_ATTEMPT" >> $env:GITHUB_OUTPUT'
+        run: '"name=narraneer-windows-installer-$env:GITHUB_RUN_ATTEMPT" >> $env:GITHUB_OUTPUT'
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ steps.artifact.outputs.name }}
@@ -82,11 +82,11 @@ jobs:
           if-no-files-found: error
 
   prerelease:
-    if: ${{ github.event_name == 'push' && github.ref_type == 'tag' && github.repository == 'asparks1987/KokoroHF' }}
+    if: ${{ github.event_name == 'push' && github.ref_type == 'tag' && (github.repository == 'asparks1987/KokoroHF' || github.repository == 'asparks1987/Narraneer') }}
     needs: [prepare, build]
     runs-on: ubuntu-latest
     concurrency:
-      group: kokorohf-publish
+      group: narraneer-publish
       cancel-in-progress: false
     permissions:
       contents: write

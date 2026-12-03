@@ -209,6 +209,26 @@ def test_transport_reload_keeps_position_and_skips_unreadable_paths(tmp_path, ma
     assert abs(transport.position() - 0.5) < 1e-6
 
 
+def test_transport_rewind_moves_back_without_stopping(tmp_path, make_transport):
+    path = _write(tmp_path / "a.wav", np.ones(8000), rate=8000)
+    transport = make_transport()
+    transport.load([ScheduledClip("c1", 0.0, path)], sample_rate=8000)
+    transport.seek(0.8)
+    transport.rewind(0.5)
+    assert transport.position() == pytest.approx(0.3)
+
+
+def test_transport_play_from_range_stops_at_requested_end(tmp_path, make_transport):
+    path = _write(tmp_path / "a.wav", np.ones(8000), rate=8000)
+    transport = make_transport()
+    transport.load([ScheduledClip("c1", 0.0, path)], sample_rate=8000)
+    transport.play_from_range(0.25, 0.5, pre_roll_s=0.1)
+    FakeStream.instances[-1].pull(4000)
+    transport.process_pending()
+    assert transport.state == "stopped"
+    assert transport.position() == pytest.approx(0.5)
+
+
 # -- phase 2: stereo, pan, fades, automation, loop region ------------------------
 
 
@@ -430,6 +450,14 @@ def test_mute_leaves_the_track_out_and_the_fader_scales():
     mixes = plan()
     assert ca.id not in mixes
     assert mixes[cb.id].gain == 0.5
+
+
+def test_skip_reading_leaves_timeline_slot_but_omits_clip_from_mix():
+    _doc, _ta, _tb, ca, cb, plan = _mix_doc()
+    cb.skip_reading = True
+    mixes = plan()
+    assert ca.id in mixes
+    assert cb.id not in mixes
 
 
 def test_solo_isolates_the_soloed_track():

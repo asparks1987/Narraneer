@@ -1,10 +1,13 @@
 """Tests for the reshaped shell (Claude/PLAN_ui_shell_redesign.md section
 1): menu bar, 2x2 dock grid, Transport dock, workspaces, theme, Options."""
+import sys
+
+import pytest
 from PySide6.QtCore import Qt
 
 from kokoro_hf.engines import audio8_tts
 from kokoro_hf.qt import theme
-from kokoro_hf.qt.workspace import ADVANCED, ARRANGEMENT, SIMPLE
+from kokoro_hf.qt.workspace import ARRANGEMENT, WorkspaceManager
 
 
 def _menu_titles(app):
@@ -21,7 +24,7 @@ def test_menu_bar_has_the_four_menus(qt_app):
 
 def test_file_menu_actions(qt_app):
     texts = _action_texts(qt_app.file_menu)
-    assert texts == ["New", "New Subproject", "Add Subproject...", "Open...", "Recent", "Welcome...", "Save", "Save As...", "Import Text...",
+    assert texts == ["New", "New Audiobook…", "New Subproject", "Add Subproject...", "Open...", "Recent", "Welcome...", "Save", "Save As...", "Import Text...",
                      "Import Subtitles...", "Import Audio...", "Import Source Track...", "Load Video...", "Export...",
                      "Quit"]
     assert qt_app.import_audio_action.isEnabled() is True
@@ -29,7 +32,8 @@ def test_file_menu_actions(qt_app):
 
 
 def test_edit_menu_actions(qt_app):
-    assert _action_texts(qt_app.edit_menu) == ["Undo", "Redo", "Cut", "Copy", "Paste", "Characters..."]
+    assert _action_texts(qt_app.edit_menu) == ["Undo", "Redo", "Cut", "Copy", "Paste", "Characters...",
+                                               "Create checkpoint...", "Restore checkpoint..."]
 
 
 def test_options_menu_holds_settings_device_theme_and_toggles(qt_app):
@@ -41,6 +45,40 @@ def test_options_menu_holds_settings_device_theme_and_toggles(qt_app):
     assert any(t.startswith("JIT streaming") for t in texts)
     assert set(qt_app.device_actions) == {"auto", "cpu", "cuda"}
     assert set(qt_app.theme_actions) == {"light", "dark", "studio"}
+
+
+def test_audio8_first_load_shows_indeterminate_progress(qt_app):
+    bar = qt_app.transport_dock.progress_bar
+    qt_app.on_engine_status("Audio8: downloading model files if needed…", False)
+    assert bar.minimum() == bar.maximum() == 0
+    assert "downloading" in qt_app.transport_dock.status_text()
+    assert qt_app._audio8_loading_dialog.isVisible()
+    qt_app.on_engine_status("Audio8: loading model and codec…", False)
+    assert bar.maximum() == 0
+    qt_app.on_engine_status("Audio8: model ready. Generating audio…", False)
+    assert bar.maximum() == 100
+    assert not qt_app._audio8_loading_dialog.isVisible()
+    qt_app.on_engine_status("Audio8: downloading model files if needed…", False)
+    qt_app.on_engine_status("Audio8: model setup failed", True)
+    assert bar.maximum() == 100
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows GPU setup")
+def test_development_launcher_exposes_nvidia_setup(request, monkeypatch, tmp_path):
+    from kokoro_hf.qt.app import QtTTSApp
+    from kokoro_hf.qt.cuda_setup import CudaSetupDialog
+
+    monkeypatch.setenv("NARRANEER_DEV_RUNTIME", str(tmp_path / "venv"))
+    monkeypatch.setattr(QtTTSApp, "_cuda_available", staticmethod(lambda: False))
+    opened = []
+    monkeypatch.setattr(CudaSetupDialog, "exec", lambda dialog: opened.append(dialog.parent()))
+    app = request.getfixturevalue("qt_app")
+
+    action = next(action for action in app.options_menu.actions() if action.text() == "Set up NVIDIA GPU…")
+    action.trigger()
+
+    assert opened == [app]
+    assert not app.device_actions["cuda"].isEnabled()
 
 
 def test_no_toolbar_and_hidden_central_widget(qt_app):
@@ -103,10 +141,10 @@ def test_all_panels_are_docks_in_the_grid(qt_app):
     top, bottom = Qt.DockWidgetArea.TopDockWidgetArea, Qt.DockWidgetArea.LeftDockWidgetArea
     for dock in (qt_app.transcript_dock, qt_app.settings_dock, qt_app.fx_dock, qt_app.lexicon_dock):
         assert not dock.isFloating()
-        assert qt_app.dockWidgetArea(dock) == top
+        assert qt_app.dockWidgetArea(dock) == bottom
     for dock in (qt_app.timeline_dock, qt_app.transport_dock):
         assert not dock.isFloating()
-        assert qt_app.dockWidgetArea(dock) == bottom
+        assert qt_app.dockWidgetArea(dock) == top
     tabbed = qt_app.tabifiedDockWidgets(qt_app.settings_dock)
     assert qt_app.fx_dock in tabbed and qt_app.lexicon_dock in tabbed
     assert qt_app.mixing_dock in tabbed  # Kokoro -> Mixing behind the "Voices" tab
@@ -132,7 +170,7 @@ def test_a_saved_voices_layout_restores_whichever_editor_is_shown(qt_app):
     qt_app.save_settings()  # captures the layout with the Mixing editor in it
     qt_app.set_voices_engine("audio8")
 
-    qt_app.activate_workspace(ADVANCED)
+    qt_app.workspaces.restore_on_launch()
 
     dock = qt_app.voice_clone_dock
     assert dock.objectName() == "dock_voices"
@@ -146,7 +184,8 @@ def test_a_saved_voices_layout_restores_whichever_editor_is_shown(qt_app):
 def test_transport_dock_carries_generate_menu_and_status(qt_app):
     dock = qt_app.transport_dock
     assert [a.text() for a in dock.generate_menu.actions() if not a.isSeparator()] == [
-        "Generate dirty clips", "Auto-split then generate", "Split by paragraph",
+        "Generate dirty clips", "Auto-split then generate", "Review auto-split…",
+        "Split by paragraph", "Split by sentence",
     ]
     dock.set_status("Hello", "error")
     assert dock.status_text() == "Hello"
@@ -174,65 +213,65 @@ def test_split_by_paragraph_action_writes_the_setting(qt_app):
     assert qt_app.settings["auto_split_by_paragraph"] is False
 
 
+def test_split_by_sentence_action_writes_the_setting(qt_app):
+    qt_app.transport_dock.split_sentence_action.setChecked(True)
+    assert qt_app.settings["auto_split_by_sentence"] is True
+    qt_app.transport_dock.split_sentence_action.setChecked(False)
+    assert qt_app.settings["auto_split_by_sentence"] is False
+
+
 # -- workspaces ----------------------------------------------------------------
 
 
-def test_default_workspace_is_advanced_with_timeline_visible(qt_app):
-    assert qt_app.workspaces.active == ADVANCED
-    assert qt_app.workspace_actions[ADVANCED].isChecked()
-    assert not qt_app.timeline_dock.isHidden()
+def test_workspace_menu_controls_individual_panels(qt_app):
+    menu = qt_app.workspace_menu
+    assert [a.text() for a in menu.actions() if not a.isSeparator()] == [
+        "Transport", "Timeline", "Transcript", "Settings", "Audio FX",
+        "Lexicon", "Voices", "Video", "Book", "Reset layout",
+    ]
+    assert all(action.isChecked() for action in qt_app.workspace_actions.values())
+
+    for name, action in qt_app.workspace_actions.items():
+        dock = qt_app._workspace_dock(name)
+        action.trigger()
+        assert dock.isHidden()
+        action.trigger()
+        assert not dock.isHidden()
 
 
-def test_arrangement_workspace_restores_the_compact_transport(qt_app):
-    qt_app.activate_workspace(ARRANGEMENT)
-    assert qt_app.workspace_actions[ARRANGEMENT].isChecked()
-    assert qt_app.dockWidgetArea(qt_app.timeline_dock) == Qt.DockWidgetArea.TopDockWidgetArea
-    assert qt_app.dockWidgetArea(qt_app.transcript_dock) == Qt.DockWidgetArea.LeftDockWidgetArea
-    transport = qt_app.transport_dock
-    assert transport._playback_row.indexOf(transport.generate_btn) >= 0
-
-    qt_app.activate_workspace(ADVANCED)
-    assert transport._generation_row.indexOf(transport.generate_btn) >= 0
-
-    qt_app.activate_workspace(ARRANGEMENT)
-    assert transport._playback_row.indexOf(transport.generate_btn) >= 0
-    assert not qt_app.timeline_dock.isHidden()
-
-
-def test_simple_workspace_hides_the_timeline_only(qt_app):
-    qt_app.activate_workspace(SIMPLE)
-    assert qt_app.timeline_dock.isHidden()
-    assert not qt_app.transport_dock.isHidden()
-    assert not qt_app.transcript_dock.isHidden()
-    assert qt_app.settings["active_workspace"] == SIMPLE
-    assert qt_app.workspace_actions[SIMPLE].isChecked()
-
-    qt_app.activate_workspace(ADVANCED)
-    assert not qt_app.timeline_dock.isHidden()
-
-
-def test_workspace_edits_are_captured_per_workspace_and_reset_forgets_them(qt_app):
-    qt_app.timeline_dock.hide()  # a "drag edit" in Advanced
+def test_hidden_panels_are_restored_and_reset_shows_every_panel(qt_app):
+    qt_app.workspace_actions["Timeline"].trigger()
+    qt_app.workspace_actions["Audio FX"].trigger()
     qt_app.save_settings()
-    assert qt_app.settings["workspaces"][ADVANCED]["state"]
+    qt_app.timeline_dock.show()
+    qt_app.fx_dock.show()
 
-    qt_app.activate_workspace(SIMPLE)
-    qt_app.activate_workspace(ADVANCED)
-    assert qt_app.timeline_dock.isHidden()  # the saved edit came back
-
-    qt_app.reset_workspace()
+    qt_app.workspaces.restore_on_launch()
+    assert qt_app.timeline_dock.isHidden()
+    assert qt_app.fx_dock.isHidden()
+    qt_app.reset_layout_action.trigger()
+    assert all(action.isChecked() for action in qt_app.workspace_actions.values())
     assert not qt_app.timeline_dock.isHidden()
-    assert ADVANCED not in qt_app.settings["workspaces"] or qt_app.settings["workspaces"][ADVANCED]["state"]
+    assert not qt_app.fx_dock.isHidden()
 
 
-def test_legacy_dock_state_keys_migrate_into_advanced(qt_app):
-    from kokoro_hf.qt.workspace import WorkspaceManager
+def test_voices_visibility_survives_switching_voice_editors(qt_app):
+    qt_app.workspace_actions["Voices"].trigger()
+    qt_app.set_voices_engine("audio8")
+    assert qt_app.voice_clone_dock.isHidden()
+    qt_app.set_voices_engine("kokoro")
+    assert qt_app.mixing_dock.isHidden()
 
-    settings = {"dock_state": "AAAA", "geometry": "BBBB"}
-    WorkspaceManager(qt_app, settings)
-    assert "dock_state" not in settings and "geometry" not in settings
-    assert settings["workspaces"][ADVANCED] == {"state": "AAAA", "geometry": "BBBB"}
-    assert settings["active_workspace"] == ADVANCED
+
+def test_legacy_layout_keeps_arrangement_as_startup_default(qt_app):
+    settings = {"active_workspace": "Simple", "workspaces": {"Simple": {"state": "AAAA"}}}
+    manager = WorkspaceManager(qt_app, settings)
+    manager.restore_on_launch()
+    assert not manager.restored
+    assert not qt_app.timeline_dock.isHidden()
+    assert "active_workspace" not in settings
+    manager.capture()
+    assert settings["workspaces"][ARRANGEMENT]["state"]
 
 
 # -- theme --------------------------------------------------------------------------
@@ -306,11 +345,11 @@ def test_space_shortcuts_toggle_the_transport(qt_app):
 
 
 def test_window_title_names_the_project_and_marks_pending_saves(qt_app):
-    assert qt_app.windowTitle() == "Untitled - KokoroHF"
+    assert qt_app.windowTitle() == "Untitled - Narraneer"
     qt_app.schedule_save()
-    assert qt_app.windowTitle() == "Untitled* - KokoroHF"
+    assert qt_app.windowTitle() == "Untitled* - Narraneer"
     qt_app.save_settings()  # nothing changed: the digest matches, so no star
-    assert qt_app.windowTitle() == "Untitled - KokoroHF"
+    assert qt_app.windowTitle() == "Untitled - Narraneer"
     qt_app.document.text = "an edit"
     qt_app.save_settings()
-    assert qt_app.windowTitle() == "Untitled* - KokoroHF"
+    assert qt_app.windowTitle() == "Untitled* - Narraneer"

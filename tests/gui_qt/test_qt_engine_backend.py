@@ -182,6 +182,35 @@ def test_preview_uses_the_active_characters_engine_and_voice(qt_app):
     assert voice == "bf_emma"
 
 
+def test_preview_requested_during_batch_runs_at_the_next_batch_boundary(qt_app, qtbot):
+    """A short audition must wait for the current batch, not cancel it."""
+    import concurrent.futures
+    import time
+
+    qt_app.timeline_dock._batch_started_at = time.monotonic()
+    qt_app.transport_dock.set_busy(True)
+    assert qt_app.transport_dock.preview_btn.isEnabled()
+
+    preview_future = concurrent.futures.Future()
+    qt_app.engine.worker.run_coro.return_value = preview_future
+    qt_app.preview_conversion()
+    assert qt_app._queued_preview is not None
+    assert not qt_app.engine.generate_preview.called
+
+    # The real batch completion handler clears the busy state before this
+    # signal reaches the app-level continuation.
+    qt_app.set_ui_state(False)
+    qt_app.on_batch_generation_finished(1, 0, [])
+    qtbot.wait(50)
+    assert qt_app._queued_preview is None
+    assert qt_app.engine.generate_preview.called
+    assert qt_app.is_busy() is False
+
+    preview_future.set_result(True)
+    qtbot.wait(50)
+    assert qt_app._resume_after_preview is None
+
+
 # --- a project whose engine isn't installed (grill EN6) -----------------------
 
 def _ghost_project(qt_app, seconds=0.2):

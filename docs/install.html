@@ -3,48 +3,61 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Install KokoroHF and make an audiobook</title>
-  <meta name="description" content="Install KokoroHF on Windows, set up a private Audio8 renderer, and turn an EPUB into an audiobook.">
-  <link rel="canonical" href="https://asparks1987.github.io/KokoroHF/install.html">
+  <title>Install Narraneer and make an audiobook</title>
+  <meta name="description" content="Install Narraneer on Windows, set up a private Audio8 renderer, and turn an EPUB into an audiobook.">
+  <link rel="canonical" href="https://asparks1987.github.io/Narraneer/install.html">
   <link rel="stylesheet" href="assets/site.css">
 </head>
 <body>
 <header>
   <nav class="wrap" aria-label="Site">
-    <a href="index.html">KokoroHF</a>
+    <a href="index.html">Narraneer</a>
     <a href="settings.html">Settings reference</a>
-    <a href="https://github.com/asparks1987/KokoroHF">GitHub</a>
+    <a href="https://github.com/asparks1987/Narraneer">GitHub</a>
   </nav>
 </header>
 <main class="wrap">
   <section>
     <div class="sec-head">
-      <h1>Install KokoroHF on Windows</h1>
-      <p>Windows 11 x64 beta. The installer bundles Python, eSpeak NG, and the desktop dependencies.</p>
+      <h1>Install Narraneer on Windows</h1>
+      <p>Windows 11 x64. The installer bundles Python and the CPU desktop runtime.</p>
     </div>
     <p>
-      <a class="btn btn-primary" data-release-link="installer" href="https://github.com/asparks1987/KokoroHF/releases">Download KokoroHF</a>
-      <a class="btn btn-ghost" data-release-link="checksum" href="https://github.com/asparks1987/KokoroHF/releases">SHA-256 checksum</a>
-      <a class="btn btn-ghost" data-release-link="notes" href="https://github.com/asparks1987/KokoroHF/releases">Release notes</a>
+      <a class="btn btn-primary" data-release-link="installer" href="https://github.com/asparks1987/Narraneer/releases">Download Narraneer</a>
+      <a class="btn btn-ghost" data-release-link="checksum" href="https://github.com/asparks1987/Narraneer/releases">SHA-256 checksum</a>
+      <a class="btn btn-ghost" data-release-link="notes" href="https://github.com/asparks1987/Narraneer/releases">Release notes</a>
     </p>
     <p>This beta is unsigned. Windows may display an unknown publisher notice. Compare the
       <code>Hash</code> from the PowerShell command below with the checksum on the same release before installing.</p>
     <div class="code-block"><pre>Get-FileHash "C:\path\to\your-installer.msi" -Algorithm SHA256</pre></div>
-    <p>Run the MSI and select <strong>Finish</strong> to open KokoroHF setup.
+    <p>Run the MSI and select <strong>Finish</strong> to open Narraneer setup.
       The desktop files install offline. Internet access is needed for cloud setup and first-time model downloads.
-      For macOS, Linux, or local CUDA, use the <a class="link" href="index.html#install">source install</a>.</p>
+      To run from source, see the <a href="https://github.com/asparks1987/Narraneer#run-from-source">README</a>.</p>
+  </section>
+  <section id="maintenance">
+    <h2>Replace, repair, or remove an installation</h2>
+    <p>Narraneer setup replaces registered machine-wide predecessor installations, including versions numbered higher than the Narraneer version being installed. Leave the final setup checkbox selected to check for older per-user installs and choose whether to remove them.</p>
+    <p>To repair or remove Narraneer, rerun the same MSI and choose <strong>Repair</strong> or <strong>Remove</strong>. You can also uninstall from <strong>Settings → Apps → Installed apps</strong>. The uninstall removes registered program files and shortcuts. Projects, voice recordings, and app settings live in your profile.</p>
+  </section>
+  <section id="cuda">
+    <h2>Enable your NVIDIA GPU</h2>
+    <p>Leave the final installer checkbox selected. If Windows detects an NVIDIA GPU, setup offers the optional CUDA runtime. Review the NVIDIA terms, then choose <strong>Accept and install</strong> to download the runtime and test it against your driver.</p>
+    <p>If you skipped this step, open <strong>Options → Set up NVIDIA GPU</strong>, complete setup, and reopen the app. Choose <strong>CUDA</strong> under <strong>Options → Device</strong> and use <strong>Local</strong> as the Audio8 render location.</p>
   </section>
   <section id="hugging-face">
     <h2>Set up a private Hugging Face renderer</h2>
     <ol>
       <li>Sign in to Hugging Face and create an <a href="https://huggingface.co/settings/tokens">access token</a>
         that can access your private renderer. Creating a Space and uploading the worker require write access.</li>
-      <li>Paste it into the KokoroHF setup dialog. Enter the name of an existing private KokoroHF renderer
+      <li>Paste it into the Narraneer setup dialog. Enter the name of an existing private Narraneer renderer
         to reconnect, or pick <strong>ZeroGPU</strong> for a new Space and choose <strong>Set up Space</strong>.
-        The default name is <code>kokorohf-render</code>.</li>
+        The default name is <code>narraneer-render</code>.</li>
       <li>Wait for the build and health check to finish. You can select <strong>Continue locally</strong>
         and return to <strong>Options → Hugging Face Space</strong> later. <strong>Disconnect</strong>
         removes the token from Windows Credential Manager.</li>
+      <li>If setup cannot complete, use <strong>Test connection</strong> in the same dialog.
+        It checks IPv4/HTTPS access, token identity, Space privacy, Gradio metadata,
+        runtime stage, and selected hardware without uploading files or starting a render.</li>
     </ol>
     <p><a href="https://huggingface.co/docs/hub/spaces-zerogpu">ZeroGPU hosting eligibility</a>
       depends on your Hugging Face account and its available Space slots. For dedicated hardware, choose
@@ -57,7 +70,7 @@
     <ol>
       <li>Start a project and import your EPUB. Begin with one chapter to check the voice and pacing.</li>
       <li>Choose <strong>Audio8 TTS</strong> for the narrator. In <strong>Voices</strong>, load a clear WAV
-        of your own voice or a voice you have permission to use. Provide the words spoken in that recording,
+        of up to 30 seconds using your own voice or a voice you have permission to use. Provide the words spoken in that recording,
         save the reference, and select it for the narrator.</li>
       <li>Assign the chapter text to the narrator. Use <strong>Preview</strong> for a short sample,
         then choose <strong>Generate</strong> to render the chapter.</li>
@@ -69,13 +82,19 @@
   <section>
     <h2>Troubleshooting</h2>
     <p><strong>Token rejected.</strong> Create a new token with Space write access in your own account.</p>
-    <p><strong>Space build is delayed or fails.</strong> Open your Space on Hugging Face to see its status
+    <p><strong>Space build is delayed or fails.</strong> Use <strong>Test connection</strong> first to see
+      whether the Hub and Space are reachable. Then open your Space on Hugging Face to see its status
       and build logs. Retry from <strong>Options → Hugging Face Space</strong>.</p>
+    <p><strong>Intermittent Hugging Face connection.</strong> Narraneer uses IPv4-first DNS resolution,
+      standard HTTPS Hub downloads, and automatic retries for temporary connection, timeout, rate-limit,
+      and server errors. Keep the progress panel open while it reconnects; cancel is available if the
+      network is unavailable. If your network requires a proxy, configure it in Windows before starting
+      Narraneer.</p>
     <p><strong>Windows files and projects.</strong> New installations store app data under
-      <code>%LOCALAPPDATA%\KokoroHF</code>. If you upgrade from 4.0.1, KokoroHF continues to use
+      <code>%LOCALAPPDATA%\Narraneer</code>. If you upgrade from KokoroHF, Narraneer continues to use
       your existing profile, saved credentials, and renderer. Keep copies of any important <code>.tbaw</code> projects
       in a folder you back up regularly.</p>
-    <p>KokoroHF is based on <a href="https://github.com/CoffeeMethod/KokoroGUI">CoffeeMethod’s KokoroGUI</a>.</p>
+    <p>Narraneer is based on the open-source lineage of <a href="https://github.com/CoffeeMethod/KokoroGUI">CoffeeMethod’s KokoroGUI</a>, with substantial Audio8-focused changes.</p>
   </section>
 </main>
 </body>

@@ -12,10 +12,10 @@ import sys
 import time
 
 
-REPOSITORY = "asparks1987/KokoroHF"
+REPOSITORY = os.environ.get("GITHUB_REPOSITORY", "asparks1987/Narraneer")
 RELEASES = f"https://github.com/{REPOSITORY}/releases"
 VERSION = re.compile(r"(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,4})")
-RELEASE_MARKER = re.compile(r"^<!-- kokorohf-release commit:([0-9a-f]{40}) -->$", re.MULTILINE)
+RELEASE_MARKER = re.compile(r"^<!-- (?:narraneer|kokorohf)-release commit:([0-9a-f]{40}) -->$", re.MULTILINE)
 
 
 def version_parts(version):
@@ -61,8 +61,8 @@ def get_releases():
     return [release for page in api("releases", "--paginate", "--slurp") for release in page]
 
 
-def asset_names(tag):
-    msi = f"KokoroHF-{tag_version(tag)}-win-x64.msi"
+def asset_names(tag, product="Narraneer"):
+    msi = f"{product}-{tag_version(tag)}-win-x64.msi"
     return msi, msi + ".sha256"
 
 
@@ -72,7 +72,7 @@ def has_assets(release):
 
 
 def release_marker(commit):
-    return f"<!-- kokorohf-release commit:{commit} -->"
+    return f"<!-- narraneer-release commit:{commit} -->"
 
 
 def release_candidate(releases, tag, commit):
@@ -177,7 +177,7 @@ def create_draft(tag, commit, releases, directory):
         encoding="utf-8",
     )
     command("gh", "release", "create", tag, "--repo", REPOSITORY, "--verify-tag",
-            "--draft", "--prerelease", "--title", f"KokoroHF {tag_version(tag)} Windows beta",
+            "--draft", "--prerelease", "--title", f"Narraneer {tag_version(tag)} Windows beta",
             "--notes-file", str(notes))
     # Drafts can take a moment to appear in GitHub's release list.
     for attempt in range(5):
@@ -229,14 +229,19 @@ def publish(tag, commit, directory):
 def page_downloads(releases):
     for _, release in published_versions(releases):
         tag = release["tag_name"]
+        assets = {asset["name"] for asset in release["assets"] if asset["state"] == "uploaded" and asset["size"] > 0}
         if has_assets(release):
             msi, checksum = asset_names(tag)
-            return {
-                "installer": f"{RELEASES}/download/{tag}/{msi}",
-                "checksum": f"{RELEASES}/download/{tag}/{checksum}",
-                "notes": f"{RELEASES}/tag/{tag}",
-            }
-    raise ValueError("No published KokoroHF release contains both Windows assets.")
+        else:
+            msi, checksum = asset_names(tag, "KokoroHF")
+            if not {msi, checksum} <= assets:
+                continue
+        return {
+            "installer": f"{RELEASES}/download/{tag}/{msi}",
+            "checksum": f"{RELEASES}/download/{tag}/{checksum}",
+            "notes": f"{RELEASES}/tag/{tag}",
+        }
+    raise ValueError("No published release contains both Windows assets.")
 
 
 def render_pages(source, destination, downloads):

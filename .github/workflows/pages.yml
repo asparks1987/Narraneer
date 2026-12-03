@@ -20,7 +20,7 @@ concurrency:
 
 jobs:
   deploy:
-    if: ${{ github.repository == 'asparks1987/KokoroHF' && (github.event_name != 'workflow_run' || (github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success')) }}
+    if: ${{ (github.repository == 'asparks1987/KokoroHF' || github.repository == 'asparks1987/Narraneer') && (github.event_name != 'workflow_run' || (github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success')) }}
     runs-on: ubuntu-latest
     environment:
       name: github-pages

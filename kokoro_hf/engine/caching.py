@@ -43,7 +43,6 @@ import tempfile
 
 import numpy as np
 import soundfile as sf
-from pedalboard.io import AudioFile
 
 from kokoro_hf.engine import runtime
 from kokoro_hf.engine.audio_fx import clamp_pitch_semitones
@@ -259,12 +258,7 @@ def _output_format(config):
 
 
 def _write_audio(path, audio, sample_rate, label):
-    try:
-        with AudioFile(path, "w", samplerate=sample_rate, num_channels=1) as f:
-            f.write(audio)
-    except Exception as e:
-        print(f"{label} write failed: {e}. Fallback to soundfile.")
-        sf.write(path, audio, sample_rate)
+    sf.write(path, audio, sample_rate)
 
 
 def _write_audio_atomically(path, write):

@@ -181,6 +181,7 @@ SETTINGS_DEFAULTS = {
     "caching": True,
     "jit_enabled": False,
     "auto_split_by_paragraph": False,
+    "auto_split_by_sentence": False,
     "character_fx_paste_splits": True,
     "character_fx_copy": True,
     # Options > Transcript details: the master switch, then one toggle per
@@ -245,17 +246,14 @@ SETTINGS_DEFAULTS = {
     "convolution_mix": 0.5,
     # The engine new characters get (grill EN1/EN4); the Settings tab's
     # project scope sets it.
-    "default_engine": "kokoro",
+    "default_engine": "audio8",
     # Per-engine settings (lang_code, num_threads, a backend's "Model"
     # group): {engine_id: {key: value}} (grill EN5, `QtTTSApp.engine_settings`).
     "engines": {},
     "asr_engine": "whisper",
     "lexicon": {},
-    # Workspace layouts: {"Advanced": {"state": b64, "geometry": b64}, ...}
-    # (kokoro_hf/qt/workspace.py). The old flat dock_state/geometry keys
-    # migrate into workspaces.Advanced on first load.
     "workspaces": {},
-    "active_workspace": "Advanced",
+    "voices_panel_visible": True,
 }
 
 _FX_ENABLED_KEYS = {s.enabled_key for s in FX_FIELD_SPECS if s.enabled_key}

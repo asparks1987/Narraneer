@@ -26,25 +26,30 @@ comment above `clips_over_slot`).
 from __future__ import annotations
 
 import threading
+import time
 from dataclasses import dataclass
 
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
-    QComboBox, QDialog, QDockWidget, QHBoxLayout, QInputDialog, QLabel, QMessageBox, QPlainTextEdit,
-    QPushButton, QVBoxLayout, QWidget,
+    QComboBox, QDialog, QDialogButtonBox, QDockWidget, QHBoxLayout, QInputDialog, QLabel, QListWidget,
+    QListWidgetItem, QMessageBox, QPlainTextEdit, QPushButton, QVBoxLayout, QWidget,
 )
 
 from kokoro_hf.daw import beds, markers as marker_ops, revision
+from kokoro_hf.daw import approval
 from kokoro_hf.daw import fit as fit_ops
 from kokoro_hf.daw.arrangement import OVERLAP_EPSILON_S, plan_ripple
 from kokoro_hf.daw.dirty import build_segments_from_results, carry_segment_timing, take_from_results
+from kokoro_hf.daw.spoken_verification import verify_clip_text
+from kokoro_hf.audio.reference_quality import analyze_reference
 from kokoro_hf.daw.undo import (
-    AssignCharacterCommand, CompositeCommand, DeleteTakeCommand, MoveClipBeforeCommand, MoveClipCommand,
+    AssignCharacterCommand, CompositeCommand, DeleteClipCommand, DeleteTakeCommand, MoveClipBeforeCommand, MoveClipCommand,
     ReassignTrackCommand, RippleCommand, SetActiveTakeCommand, SetClipTimestampCommand, SetFieldCommand,
     TextEditCommand,
 )
 from kokoro_hf.engine.audio_fx import clamp_time_stretch
 from kokoro_hf.qt.timeline_view import TimelineWidget
+from kokoro_hf.qt import project as project_io
 
 
 def _set_override(clip, key: str, value) -> None:
@@ -72,6 +77,7 @@ class _FitJob:
 
 class TimelineDock(QDockWidget):
     clipGenerationFinished = Signal(str, bool, str)
+    speechVerificationFinished = Signal(bool, str)
 
     # Item 3 ("Consolidated action bar + batch dirty-scoped generation") of
     # the DAW-for-text remaining-work roadmap. batchGenerationProgress:
@@ -106,12 +112,21 @@ class TimelineDock(QDockWidget):
         self.timeline_view.lockInTimeRequested.connect(self.on_lock_in_time_requested)
         self.timeline_view.subprojectActionRequested.connect(self.app.on_subproject_action)
         self.timeline_view.playClipRequested.connect(self.on_play_clip_requested)
+        self.timeline_view.playSpliceRequested.connect(self.on_play_splice_requested)
         self.timeline_view.fadeChanged.connect(self.on_fade_changed)
         self.timeline_view.takeSelected.connect(self.on_take_selected)
         self.timeline_view.takeDeleteRequested.connect(self.on_take_delete_requested)
+        self.timeline_view.takeCompareRequested.connect(self.on_take_compare_requested)
+        self.timeline_view.clipDeleteRequested.connect(self.on_clip_delete_requested)
+        self.timeline_view.clipDeleteWithTimingRequested.connect(self.on_clip_delete_with_timing_requested)
+        self.timeline_view.clipsDeleteRequested.connect(self.on_clips_delete_requested)
+        self.timeline_view.clipsGenerateRequested.connect(self.on_clips_generate_requested)
         self.timeline_view.statusChangeRequested.connect(self.on_status_change_requested)
+        self.timeline_view.skipReadingRequested.connect(self.on_skip_reading_requested)
         self.timeline_view.alignWordsRequested.connect(self.on_align_words_requested)
         self.timeline_view.fitToSlotRequested.connect(self.on_fit_to_slot_requested)
+        self.timeline_view.pickupRecordRequested.connect(self.on_pickup_record_requested)
+        self.timeline_view.pickupImportRequested.connect(self.on_pickup_import_requested)
         self.timeline_view.markerAddRequested.connect(self.on_marker_add_requested)
         self.timeline_view.markerMoved.connect(self.on_marker_moved)
         self.timeline_view.markerRenameRequested.connect(self.on_marker_rename_requested)
@@ -153,6 +168,18 @@ class TimelineDock(QDockWidget):
                                        "faster, or time-stretch on an engine without a speed control.")
         self.fit_all_button.clicked.connect(lambda _checked=False: self.fit_all_over_slot())
         filter_row.addWidget(self.fit_all_button)
+        self.scan_audio_button = QPushButton("Scan audio")
+        self.scan_audio_button.setToolTip("Find clipping, long silence, and other audio defects in generated clips.")
+        self.scan_audio_button.clicked.connect(lambda _checked=False: self.scan_generated_audio())
+        filter_row.addWidget(self.scan_audio_button)
+        self.verify_speech_button = QPushButton("Verify speech")
+        self.verify_speech_button.setToolTip("Use the selected ASR engine to compare rendered speech with the resolved spoken text.")
+        self.verify_speech_button.clicked.connect(lambda _checked=False: self.verify_generated_speech())
+        filter_row.addWidget(self.verify_speech_button)
+        self.review_button = QPushButton("Review inbox")
+        self.review_button.setToolTip("Review clips that are unapproved, marked for rewrite, or have notes.")
+        self.review_button.clicked.connect(lambda _checked=False: self.show_review_inbox())
+        filter_row.addWidget(self.review_button)
         column.addLayout(filter_row)
         column.addWidget(self.timeline_widget, 1)
         self.setWidget(content)
@@ -188,6 +215,53 @@ class TimelineDock(QDockWidget):
         self._fit_batch: list = []
 
         self.refresh()
+
+        self.speechVerificationFinished.connect(self._on_speech_verification_finished)
+
+    def verify_generated_speech(self) -> None:
+        """Run advisory ASR checks off the UI thread for rendered clips."""
+        clips = [clip for clip in self._doc.clips
+                 if not clip.is_nested and not clip.is_bed and clip.source != "imported"
+                 and any(segment.audio_path for segment in clip.segments)]
+        if not clips:
+            self.app.set_status("There are no rendered speech clips to verify.", "warning")
+            return
+        self.verify_speech_button.setEnabled(False)
+        engine = self.app.settings.get("asr_engine", "whisper")
+
+        def work():
+            from kokoro_hf.engine.asr import transcribe_wav
+            findings = []
+            try:
+                for clip in clips:
+                    project = self.app.project_for(clip)
+                    config = self.app._assemble_generation_config(clip, project)
+                    heard_parts = []
+                    for segment in clip.segments:
+                        if segment.audio_path:
+                            heard_parts.append(transcribe_wav(segment.audio_path, engine=engine))
+                    result = verify_clip_text(self._doc.clip_text(clip), config, " ".join(heard_parts))
+                    if not result.ok:
+                        label = self._doc.clip_text(clip).strip().replace("\n", " ")[:90]
+                        findings.append(f"{label}: {result.summary} (score {result.score:.0%})")
+                self.speechVerificationFinished.emit(True, "\n".join(findings))
+            except Exception as error:
+                self.speechVerificationFinished.emit(False, str(error))
+
+        threading.Thread(target=work, name="narraneer-speech-verification", daemon=True).start()
+
+    def _on_speech_verification_finished(self, success: bool, details: str) -> None:
+        self.verify_speech_button.setEnabled(True)
+        if not success:
+            self.app.set_status(f"Speech verification failed: {details}", "error")
+            QMessageBox.warning(self, "Speech verification failed", details)
+            return
+        if not details:
+            self.app.set_status("Speech verification found no likely text mismatches.", "success")
+            QMessageBox.information(self, "Speech verification", "No likely omissions, repetitions, or unrelated speech were found.")
+            return
+        self.app.set_status("Speech verification found clips to review.", "warning")
+        QMessageBox.warning(self, "Speech findings", "Review these rendered clips:\n\n" + details)
 
     def refresh_breadcrumb(self) -> None:
         """`Book › Chapter 12`: a button per project from the root to the
@@ -276,6 +350,10 @@ class TimelineDock(QDockWidget):
         self.app.transport.seek(placed.start_s)
         self.app.transport.play()
 
+    def on_play_splice_requested(self, clip_id: str) -> None:
+        """Context-menu audition for a pickup splice."""
+        self.app.play_clip_splice_context(clip_id)
+
     # -- phase 2 edits: fades, takes, status, markers, loop, track controls ------
 
     def _push(self, command, rehighlight: bool = False) -> None:
@@ -297,9 +375,189 @@ class TimelineDock(QDockWidget):
         if self._doc.get_clip(clip_id) is not None:
             self._push(DeleteTakeCommand(clip_id, index))
 
+    def on_take_compare_requested(self, clip_id: str) -> None:
+        clip = self._doc.get_clip(clip_id)
+        if clip is None:
+            return
+        from kokoro_hf.qt.take_comparison import TakeComparisonDialog
+        dialog = TakeComparisonDialog(clip, self)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            index = dialog.selected_index()
+            if index is not None:
+                self.on_take_selected(clip_id, int(index))
+
+    def on_pickup_record_requested(self, clip_id: str) -> None:
+        self.app.record_clip_pickup(clip_id)
+
+    def on_pickup_import_requested(self, clip_id: str) -> None:
+        self.app.import_clip_pickup(clip_id)
+
+    def on_clip_delete_requested(self, clip_id: str) -> None:
+        self._delete_clip(clip_id, close_gap=True)
+
+    def on_clip_delete_with_timing_requested(self, clip_id: str, close_gap: bool) -> None:
+        """Delete a clip while making the ripple choice explicit."""
+        self._delete_clip(clip_id, close_gap=bool(close_gap))
+
+    def _delete_clip(self, clip_id: str, close_gap: bool = True) -> None:
+        clip = self._doc.get_clip(clip_id)
+        if clip is None or clip.is_nested or clip.is_bed or self._doc.clip_extent(clip_id) is None:
+            return
+        if self.app.is_busy():
+            self.app.set_status("Finish or cancel the current job before deleting a clip.", "warning")
+            return
+        commands = []
+        if not close_gap:
+            arrangement = self.app.current_arrangement()
+            ordered = list(arrangement.placed)
+            index = next((i for i, placed in enumerate(ordered) if placed.clip.id == clip_id), None)
+            if index is not None and index + 1 < len(ordered):
+                current = ordered[index]
+                following = ordered[index + 1]
+                previous_end = ordered[index - 1].end_s if index else 0.0
+                preserved_gap = max(0.0, following.start_s - previous_end)
+                commands.append(SetFieldCommand("clip", following.clip.id, "gap_before_s", preserved_gap))
+        commands.append(DeleteClipCommand(clip_id))
+        self._push(commands[0] if len(commands) == 1 else CompositeCommand(commands), rehighlight=True)
+
+    def on_clips_delete_requested(self, clip_ids) -> None:
+        """Delete a Shift-selected group as one undoable operation."""
+        if self.app.is_busy():
+            self.app.set_status("Finish or cancel the current job before deleting clips.", "warning")
+            return
+        valid = []
+        for clip_id in dict.fromkeys(clip_ids):
+            clip = self._doc.get_clip(clip_id)
+            if clip is not None and not clip.is_nested and not clip.is_bed and self._doc.clip_extent(clip_id) is not None:
+                valid.append(clip_id)
+        if not valid:
+            return
+        self._push(CompositeCommand([DeleteClipCommand(clip_id) for clip_id in valid]), rehighlight=True)
+        self.app.selection.clear()
+
+    def on_clips_generate_requested(self, clip_ids) -> None:
+        """Render the stale members of a Shift-selected group in one batch."""
+        self.generate_dirty_clips_requested(clip_ids=tuple(clip_ids))
+
     def on_status_change_requested(self, clip_id: str, status: str) -> None:
         if self._doc.get_clip(clip_id) is not None:
+            if status == "approved":
+                self.app.approve_clip(clip_id)
+                return
             self._push(SetFieldCommand("clip", clip_id, "status", status))
+
+    def on_skip_reading_requested(self, clip_id: str, skip: bool) -> None:
+        """Toggle omission without deleting the manuscript or changing timing."""
+        if self._doc.get_clip(clip_id) is not None:
+            self._push(SetFieldCommand("clip", clip_id, "skip_reading", bool(skip)), rehighlight=True)
+            self.app.set_status("Passage skipped during playback and export." if skip
+                                else "Passage restored to playback and export.")
+
+    def scan_generated_audio(self) -> None:
+        """Scan generated files and report findings against the existing review workflow."""
+        findings = []
+        commands = []
+        for clip in self._doc.clips:
+            if clip.is_nested or clip.is_bed or clip.source == "imported":
+                continue
+            paths = [segment.audio_path for segment in clip.segments if segment.audio_path]
+            warnings = []
+            for path in paths:
+                try:
+                    warnings.extend(analyze_reference(path).warnings)
+                except (OSError, RuntimeError, ValueError) as error:
+                    warnings.append(f"unreadable audio ({error})")
+            if warnings:
+                text = self._doc.clip_text(clip).strip().replace("\n", " ")
+                summary = ", ".join(dict.fromkeys(warnings))
+                findings.append(f"• {text[:90]}: {summary}")
+                marker = f"[Audio scan] {summary}"
+                if marker not in clip.note:
+                    note = f"{clip.note}\n{marker}".strip()
+                    commands.append(SetFieldCommand("clip", clip.id, "note", note))
+        if not findings:
+            self.app.set_status("Audio scan found no clipping, excessive silence, or unreadable clips.", "success")
+            return
+        if commands:
+            self._push(commands[0] if len(commands) == 1 else CompositeCommand(commands))
+        self.app.set_status(f"Audio scan found {len(findings)} clip(s) to review.", "warning")
+        QMessageBox.warning(self, "Audio findings", "Review these generated clips:\n\n" + "\n".join(findings[:30]))
+
+    def show_review_inbox(self) -> None:
+        """Show persisted review work and provide the common next actions."""
+        entries = []
+        for clip in self._doc.clips:
+            if clip.is_nested or clip.is_bed or clip.source == "imported":
+                continue
+            current_config = self.app._assemble_clip_config(clip)
+            approval_stale = approval.stale(self._doc, clip, current_config)
+            if clip.status == "approved" and not clip.note and not approval_stale:
+                continue
+            text = self._doc.clip_text(clip).strip().replace("\n", " ")
+            label = f"{clip.status.replace('_', ' ').title()}"
+            if approval_stale:
+                label += " · approval needs review"
+            entries.append((clip.id, f"{label} · {text[:100]}"))
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Review inbox")
+        dialog.resize(680, 420)
+        layout = QVBoxLayout(dialog)
+        layout.addWidget(QLabel("Select a clip to open it in the timeline. Approve or dismiss the current review item, or retry its generation."))
+        listing = QListWidget()
+        for clip_id, label in entries:
+            item = QListWidgetItem(label)
+            item.setData(Qt.ItemDataRole.UserRole, clip_id)
+            listing.addItem(item)
+        layout.addWidget(listing, 1)
+        buttons = QDialogButtonBox()
+        next_button = buttons.addButton("Next issue", QDialogButtonBox.ButtonRole.ActionRole)
+        approve_button = buttons.addButton("Approve", QDialogButtonBox.ButtonRole.AcceptRole)
+        dismiss_button = buttons.addButton("Dismiss", QDialogButtonBox.ButtonRole.DestructiveRole)
+        retry_button = buttons.addButton("Retry", QDialogButtonBox.ButtonRole.ActionRole)
+        buttons.addButton(QDialogButtonBox.StandardButton.Close)
+        layout.addWidget(buttons)
+
+        def current_id():
+            item = listing.currentItem()
+            return item.data(Qt.ItemDataRole.UserRole) if item else None
+
+        def select_clip():
+            clip_id = current_id()
+            if clip_id:
+                self.app.selection.select_clip(clip_id)
+                self.app.refresh_timeline()
+
+        def next_issue():
+            row = (listing.currentRow() + 1) % listing.count() if listing.count() else -1
+            if row >= 0:
+                listing.setCurrentRow(row)
+                select_clip()
+
+        def resolve(status):
+            clip_id = current_id()
+            if not clip_id:
+                return
+            if status == "approved":
+                self.app.approve_clip(clip_id)
+                clip = self._doc.get_clip(clip_id)
+                if clip is not None and clip.note.startswith("[Audio scan]"):
+                    self._push(SetFieldCommand("clip", clip_id, "note", ""))
+            else:
+                self._push(SetFieldCommand("clip", clip_id, "status", status))
+            row = listing.currentRow()
+            listing.takeItem(row)
+            if listing.count():
+                listing.setCurrentRow(min(row, listing.count() - 1))
+                select_clip()
+
+        next_button.clicked.connect(lambda: next_issue())
+        approve_button.clicked.connect(lambda: resolve("approved"))
+        dismiss_button.clicked.connect(lambda: resolve("generated"))
+        retry_button.clicked.connect(lambda: self.app.generate_clip(current_id()) if current_id() else None)
+        listing.currentRowChanged.connect(lambda _row: select_clip())
+        if listing.count():
+            listing.setCurrentRow(0)
+        dialog.exec()
 
     def on_align_words_requested(self, clip_id: str) -> None:
         self.app.schedule_word_alignment([clip_id], force=True)
@@ -555,6 +813,7 @@ class TimelineDock(QDockWidget):
         """Stamps `clip.segments` and `clip.overrides["take"]` from what the
         engine reported. A result without a `cache_key` (a hand-built one
         in tests) falls back to the key the app would compute now."""
+        was_approved = clip.status == "approved" and isinstance((clip.extra or {}).get("approval"), dict)
         # Generation wrote new segment files (kokoro_hf/daw/revision.py).
         revision.bump_files()
         project = project or self.app.project_for(clip)
@@ -581,6 +840,11 @@ class TimelineDock(QDockWidget):
         else:
             clip.overrides.pop("take", None)
         clip.status = "generated"
+        if was_approved:
+            clip.extra["approval_stale"] = True
+            marker = "[Approval stale] Audio was regenerated; re-review this take."
+            if marker not in clip.note:
+                clip.note = f"{clip.note}\n{marker}".strip()
 
     # -- fit to slot (phase 5, D4) ---------------------------------------------
     # A clip with `overrides["target_duration_s"]` is fitted to it one job at
@@ -652,6 +916,13 @@ class TimelineDock(QDockWidget):
         finally:
             self._fit_looping = False
         if not self._fits and len(self._fit_batch) > 1:
+            # A large fit-all run may finish hundreds of clips synchronously.
+            # Defer the expensive editor/timeline/save invalidations until
+            # the batch is complete; individual fit commands remain undoable.
+            if self.app.editor is not None:
+                self.app.editor.rehighlight()
+            self.app.schedule_save()
+            self.app.refresh_timeline()
             rewrites = sum(1 for _clip_id, rewrite in self._fit_batch if rewrite)
             message = f"Fitted {len(self._fit_batch)} clips to their slots."
             if rewrites:
@@ -665,7 +936,11 @@ class TimelineDock(QDockWidget):
         backend = self.app.backend_for(clip, project)
         key = "speed" if getattr(backend.capabilities, "supports_speed", True) else "time_stretch"
         job = _FitJob(clip_id=clip_id, project=project, key=key, original=clip.overrides.get(key),
-                      before=self.app.build_arrangement(project))
+                      # Time stretching changes the rendered waveform, not
+                      # the clip's timeline placement, so it cannot produce
+                      # ripple shifts. Avoid rebuilding the whole arrangement
+                      # for every clip in a large Audio8 fit-all operation.
+                      before=(self.app.build_arrangement(project) if key == "speed" else None))
         job.good = job.original
         self._fits[clip_id] = job
         stale = clip in project.document.dirty_clips() or self.app.clip_duration_s(clip, project) is None
@@ -722,7 +997,8 @@ class TimelineDock(QDockWidget):
                 job.key == "speed" and not failed and ratio is not None
                 and ratio > 1.0 + fit_ops.FIT_TOLERANCE and final is not None
                 and float(final) >= fit_ops.SPEED_MAX)
-            shifts = self._ripple_shifts(job.before, [clip.id], project)
+            shifts = (self._ripple_shifts(job.before, [clip.id], project)
+                      if job.before is not None else [])
             _set_override(clip, job.key, job.original)
             commands = []
             if final != job.original:
@@ -734,12 +1010,13 @@ class TimelineDock(QDockWidget):
             if commands:
                 project.document.undo_stack.push(commands[0] if len(commands) == 1 else CompositeCommand(commands))
             self._fit_batch.append((clip.id, rewrite))
-            if not failed:
+            if not failed and not self._fit_looping:
                 self.app.set_status(self._fit_message(job, final, ratio, rewrite), "warning" if rewrite else "success")
-            if self.app.editor is not None:
+            if self.app.editor is not None and not self._fit_looping:
                 self.app.editor.rehighlight()
-            self.app.schedule_save()
-            self.app.refresh_timeline()
+            if not self._fit_looping:
+                self.app.schedule_save()
+                self.app.refresh_timeline()
         self._start_next_fit()
 
     @staticmethod
@@ -901,7 +1178,7 @@ class TimelineDock(QDockWidget):
 
     # -- batch dirty-scoped Generate (item 3) --------------------------------
 
-    def generate_dirty_clips_requested(self, project=None) -> None:
+    def generate_dirty_clips_requested(self, project=None, clip_ids=None) -> None:
         """Dispatches `KokoroEngine.generate_dirty_clips` for every clip
         `Document.dirty_clips()` currently reports as stale. Guarded by the
         same one-job-at-a-time check `on_generate_clip_requested` already
@@ -916,7 +1193,9 @@ class TimelineDock(QDockWidget):
         project = project or self.app.level
         # Nested clips aren't TTS: a stale subproject generates through its
         # own document (app.generate_subprojects).
-        dirty = [clip for clip in project.document.dirty_clips() if not clip.is_nested]
+        selected_ids = set(clip_ids) if clip_ids is not None else None
+        dirty = [clip for clip in project.document.dirty_clips()
+                 if not clip.is_nested and (selected_ids is None or clip.id in selected_ids)]
         # A clip whose engine isn't installed stays stale (grill EN6); the
         # status line says so once, and the rest generate.
         blocked: dict = {}
@@ -931,6 +1210,8 @@ class TimelineDock(QDockWidget):
         if not dirty:
             return
 
+        self._persist_render_queue(project, dirty)
+
         # One batch per engine: each clip generates with its character's
         # backend, and the backends run side by side on their own workers.
         groups: dict = {}
@@ -944,6 +1225,7 @@ class TimelineDock(QDockWidget):
 
         total = len(clips_with_configs)
         self._batch_completed = 0
+        self._batch_started_at = time.monotonic()
         self.app.set_ui_state(True)
         self.batchGenerationProgress.emit(0, total, "")
 
@@ -999,6 +1281,7 @@ class TimelineDock(QDockWidget):
         succeeded_ids = []
         failed_ids = []
         any_segments_updated = False
+        failure_notes = []
         before = self.app.build_arrangement(project)
 
         for outcome in pending:
@@ -1013,6 +1296,17 @@ class TimelineDock(QDockWidget):
                 # untouched (still whatever they were before this batch -
                 # possibly empty/dirty, possibly stale-but-present).
                 failed_ids.append(clip_id)
+                if clip is not None and not outcome.get("cancelled") and outcome.get("error"):
+                    marker = f"[Render failed] {outcome['error']}"
+                    if marker not in clip.note:
+                        failure_notes.append(SetFieldCommand(
+                            "clip", clip.id, "note", f"{clip.note}\n{marker}".strip()
+                        ))
+
+        if failure_notes:
+            project.document.undo_stack.push(
+                failure_notes[0] if len(failure_notes) == 1 else CompositeCommand(failure_notes)
+            )
 
         if any_segments_updated:
             self._ripple(before, succeeded_ids, project)
@@ -1021,10 +1315,88 @@ class TimelineDock(QDockWidget):
             self.app.schedule_save()
             self.app.refresh_timeline()
             self.app.schedule_word_alignment(succeeded_ids)
+        elif failure_notes:
+            # Failure notes are project state even when the whole batch fails;
+            # persist them so Review inbox can explain the next action after a
+            # restart.
+            self.app.schedule_save()
 
         self.batchGenerationFinished.emit(len(succeeded_ids), len(failed_ids), failed_ids)
+        if failed_ids:
+            remaining = [project.document.get_clip(clip_id) for clip_id in failed_ids]
+            self._persist_render_queue(project, [clip for clip in remaining if clip is not None])
+        else:
+            self._clear_render_queue(project)
         space_error = next((outcome["error"] for outcome in pending
                             if outcome.get("space") and not outcome["success"]
                             and not outcome.get("cancelled") and outcome.get("error")), None)
         if space_error:
             self.app.set_status(f"Generated {len(succeeded_ids)} clips. {space_error}", "error")
+
+    # -- persistent render queue -------------------------------------------
+
+    def _persist_render_queue(self, project, clips) -> None:
+        """Record a batch before its worker starts so a crash/restart can
+        offer to resume it.  The key is the generation input fingerprint, not
+        merely the clip id, so edited text/settings cannot reuse the queue."""
+        project_dir = getattr(project, "project_dir", None)
+        key_fn = getattr(project.document, "segment_key_fn", None)
+        if not project_dir or not callable(key_fn):
+            return
+        keys = {}
+        for clip in clips:
+            try:
+                keys[clip.id] = str(key_fn(project.document.clip_text(clip), clip))
+            except Exception:
+                continue
+        session = project_io.read_session(project_dir) or {}
+        session["render_queue"] = {
+            "clip_ids": [clip.id for clip in clips],
+            "input_keys": keys,
+            "created": time.time(),
+        }
+        project_io.write_session(project_dir, session)
+
+    def interrupted_render_queue(self, project=None) -> list:
+        """Return still-dirty clips whose saved queue key still matches."""
+        project = project or self.app.level
+        project_dir = getattr(project, "project_dir", None)
+        if not project_dir:
+            return []
+        session = project_io.read_session(project_dir) or {}
+        queue = session.get("render_queue") or {}
+        saved = queue.get("input_keys") or {}
+        key_fn = getattr(project.document, "segment_key_fn", None)
+        if not saved or not callable(key_fn):
+            return []
+        dirty = {clip.id: clip for clip in project.document.dirty_clips()}
+        matching = []
+        for clip_id in queue.get("clip_ids", ()):
+            clip = dirty.get(clip_id)
+            if clip is None:
+                continue
+            try:
+                if str(key_fn(project.document.clip_text(clip), clip)) == str(saved.get(clip_id)):
+                    matching.append(clip_id)
+            except Exception:
+                continue
+        return matching
+
+    def resume_interrupted_render(self, project=None) -> int:
+        project = project or self.app.level
+        clip_ids = self.interrupted_render_queue(project)
+        if not clip_ids:
+            self._clear_render_queue(project)
+            return 0
+        self.generate_dirty_clips_requested(project=project, clip_ids=clip_ids)
+        return len(clip_ids)
+
+    def _clear_render_queue(self, project=None) -> None:
+        project = project or self.app.level
+        project_dir = getattr(project, "project_dir", None)
+        if not project_dir:
+            return
+        session = project_io.read_session(project_dir) or {}
+        if "render_queue" in session:
+            session.pop("render_queue", None)
+            project_io.write_session(project_dir, session)

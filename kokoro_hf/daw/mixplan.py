@@ -57,6 +57,10 @@ def clip_mixes(document, arrangement) -> dict:
     mixes = {}
     for index, item in enumerate(placed):
         clip = item.clip
+        if getattr(clip, "skip_reading", False):
+            # Leaving the clip out keeps its text and occupied timeline slot
+            # intact while making both transport and mixdown silent.
+            continue
         track = tracks.get(clip.track_id)
         if track is not None:
             if track.mute or (any_solo and not track.solo):

@@ -1,0 +1,3 @@
+# Optional legacy Kokoro development dependencies. See THIRD-PARTY.md.
+kokoro==0.9.4
+espeakng-loader==0.2.4

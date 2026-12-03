@@ -12,7 +12,10 @@ import json
 
 from kokoro_hf.daw.models import Character, Clip, Document, Run, Track
 from kokoro_hf.daw.serialization import document_from_dict, document_to_dict, load_document, save_document
-from kokoro_hf.daw.undo import AssignCharacterCommand, SetClipFxCommand, TextEditCommand, UndoStack
+from kokoro_hf.daw.undo import (
+    AssignCharacterCommand, JoinClipsCommand, RestoreDocumentSnapshotCommand, SetClipFxCommand,
+    ReplaceClipWithPickupCommand, SplitClipAtCommand, TextEditCommand, UndoStack,
+)
 
 
 def _document_with_characters(text="0123456789ABCDEFGHIJ"):
@@ -458,6 +461,7 @@ def test_set_active_take_swaps_segments_and_undoes():
     assert "take" not in clip.overrides
 
     doc.undo_stack.undo()
+
     assert clip.segments is second
     assert clip.overrides["take"] == 1
     assert clip.takes == {0: first}
@@ -466,3 +470,68 @@ def test_set_active_take_swaps_segments_and_undoes():
     assert clip.takes == {}
     doc.undo_stack.undo()
     assert clip.takes == {0: first}
+
+
+def test_replace_clip_with_pickup_keeps_old_take_and_is_undoable():
+    from kokoro_hf.daw.models import Segment
+
+    doc, alice, _ = _document_with_characters("hello world")
+    doc.undo_stack.push(AssignCharacterCommand(0, len(doc.text), alice.id))
+    clip = doc.clips[0]
+    old = [Segment(text="hello world", audio_path="generated.wav", duration=1.2)]
+    clip.segments = old
+    doc.undo_stack.push(ReplaceClipWithPickupCommand(
+        clip.id, "pickup.wav", 2.5, "pickup", {"path": "pickup.wav", "sample_rate": 44100,
+                                                   "duration_s": 2.5}))
+
+    assert clip.source == "imported"
+    assert clip.segments[0].audio_path == "pickup.wav"
+    assert clip.segments[0].duration == 2.5
+    assert clip.takes[0][0].audio_path == "generated.wav"
+    assert all(run.kind == "imported" for run in doc.runs if run.clip_id == clip.id)
+    assert doc.runs[-1].words and doc.runs[-1].words[0][2] == "pickup"
+
+    doc.undo_stack.undo()
+    restored = doc.get_clip(clip.id)
+    assert restored.source == "generated"
+    assert restored.segments[0].audio_path == "generated.wav"
+    assert all(run.kind == "generated" for run in doc.runs if run.clip_id == clip.id)
+    assert not doc.sources
+
+def test_split_clip_at_cursor_is_undoable():
+    doc, alice, _ = _document_with_characters("hello world")
+    doc.undo_stack.push(AssignCharacterCommand(0, len(doc.text), alice.id))
+    original = doc.clips[0]
+    doc.undo_stack.push(SplitClipAtCommand(original.id, 5))
+    assert [doc.clip_text(clip) for clip in doc.clips] == ["hello", " world"]
+    doc.undo_stack.undo()
+    assert len(doc.clips) == 1 and doc.clip_text(doc.clips[0]) == "hello world"
+
+
+def test_join_adjacent_generated_clips_invalidates_audio_and_is_undoable():
+    doc, alice, _ = _document_with_characters("hello world")
+    doc.undo_stack.push(AssignCharacterCommand(0, 5, alice.id))
+    doc.undo_stack.push(AssignCharacterCommand(5, len(doc.text), alice.id, clip_fields={"gap_before_s": 0.0}))
+    left, right = doc.clips
+    left.segments = [object()]
+    left.status = "generated"
+    doc.undo_stack.push(JoinClipsCommand(left.id, right.id))
+    assert len(doc.clips) == 1
+    assert doc.clip_text(doc.clips[0]) == "hello world"
+    assert doc.clip_text(doc.clips[0]) == "hello world" and not doc.clips[0].segments
+    doc.undo_stack.undo()
+    assert len(doc.clips) == 2
+
+
+def test_restore_document_snapshot_is_one_undoable_edit():
+    doc, alice, _ = _document_with_characters("before")
+    before = document_to_dict(doc)
+    doc.set_plain_text("after")
+    after = document_to_dict(doc)
+
+    doc.undo_stack.push(RestoreDocumentSnapshotCommand(before, after))
+    assert doc.text == "after"
+    doc.undo_stack.undo()
+    assert doc.text == "before"
+    doc.undo_stack.redo()
+    assert doc.text == "after"

@@ -3,17 +3,17 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>The .tbaw project format · KokoroHF</title>
+<title>The .tbaw project format · Narraneer</title>
 <meta name="description" content="What a .tbaw (text-based audio workflow) project file contains: the manifest, document.json, project.json, generated audio named by segment key, and per-engine voices. Enough to read or write one from another tool." />
 <meta name="robots" content="index, follow, max-image-preview:large" />
-<link rel="canonical" href="https://asparks1987.github.io/KokoroHF/format.html" />
+<link rel="canonical" href="https://asparks1987.github.io/Narraneer/format.html" />
 <meta name="theme-color" content="#1e1f22" />
-<meta property="og:site_name" content="KokoroHF" />
-<meta property="og:title" content="The .tbaw project format · KokoroHF" />
+<meta property="og:site_name" content="Narraneer" />
+<meta property="og:title" content="The .tbaw project format · Narraneer" />
 <meta property="og:description" content="What a .tbaw (text-based audio workflow) project file contains: the manifest, document.json, project.json, generated audio named by segment key, and per-engine voices. Enough to read or write one from another tool." />
 <meta property="og:type" content="article" />
-<meta property="og:url" content="https://asparks1987.github.io/KokoroHF/format.html" />
-<meta property="og:image" content="https://asparks1987.github.io/KokoroHF/assets/shell_dark.png" />
+<meta property="og:url" content="https://asparks1987.github.io/Narraneer/format.html" />
+<meta property="og:image" content="https://asparks1987.github.io/Narraneer/assets/shell_dark.png" />
 <meta name="twitter:card" content="summary_large_image" />
 <script type="application/ld+json">
 {
@@ -23,14 +23,14 @@
     {
       "@type": "ListItem",
       "position": 1,
-      "name": "KokoroHF",
-      "item": "https://asparks1987.github.io/KokoroHF/"
+      "name": "Narraneer",
+      "item": "https://asparks1987.github.io/Narraneer/"
     },
     {
       "@type": "ListItem",
       "position": 2,
       "name": ".tbaw format",
-      "item": "https://asparks1987.github.io/KokoroHF/format.html"
+      "item": "https://asparks1987.github.io/Narraneer/format.html"
     }
   ]
 }
@@ -57,7 +57,7 @@
         <g fill="var(--c2)"><rect x="12" y="41" width="4" height="8" rx="2"/><rect x="19" y="36" width="4" height="18" rx="2"/><rect x="26" y="39" width="4" height="12" rx="2"/></g>
         <g fill="var(--c3)"><rect x="33" y="34" width="4" height="22" rx="2"/><rect x="40" y="39" width="4" height="12" rx="2"/><rect x="47" y="42" width="4" height="6" rx="2"/></g>
       </svg>
-      <span class="brand-word">KokoroHF<span class="ver">TBAW · 4.0 beta</span></span>
+      <span class="brand-word">Narraneer<span class="ver">TBAW · 4.0 beta</span></span>
     </a>
     <div class="navlinks">
       <a href="index.html#workflows">Workflows</a>
@@ -75,7 +75,7 @@
       <button class="icon-btn menu-btn" id="menuToggle" aria-label="Open menu" aria-expanded="false">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
       </button>
-      <a class="btn btn-primary" href="https://github.com/asparks1987/KokoroHF" target="_blank" rel="noopener">GitHub</a>
+      <a class="btn btn-primary" href="https://github.com/asparks1987/Narraneer" target="_blank" rel="noopener">GitHub</a>
     </div>
   </nav>
 </header>
@@ -149,7 +149,7 @@
             <tr><td>version</td><td>Integer, currently <code>1</code>. A reader refuses a bundle whose version is higher than the one it implements.</td></tr>
             <tr><td>requires</td><td>List of feature names the bundle depends on: <code>"takes"</code> when a clip has parked takes, <code>"nested"</code> when it holds a subproject, <code>"imported"</code> when a clip plays imported audio (a music bed or a recording) or a run carries imported word timing. A reader refuses, by name, any feature it doesn't implement, which is how a newer version adds something an old build can't fake. A bundle with none of them opens in 4.0.</td></tr>
             <tr><td>project_id</td><td>Random id, stable across Save As. It names the working copy under <code>cache/projects/</code> and is what crash recovery keys on, not the path.</td></tr>
-            <tr><td>created_by</td><td>e.g. <code>"KokoroHF 4.0.2"</code>.</td></tr>
+            <tr><td>created_by</td><td>e.g. <code>"Narraneer 4.0.2"</code>.</td></tr>
             <tr><td>created / modified</td><td>ISO 8601 local timestamps, seconds precision. <code>created</code> is carried from the previous manifest.</td></tr>
             <tr><td>includes</td><td><code>{"generated_audio": bool, "imported_audio": bool, "projects": [id, ...], "video": bool}</code>. Whether generated audio was bundled; whether the bundle carries at least one file under <code>audio/imported/</code>; the ids of the embedded subprojects under <code>projects/</code>; and whether it carries the reference video under <code>video/</code>. A bundle saved without generated audio regenerates its clips on open.</td></tr>
             <tr><td>audio.format</td><td><code>"wav"</code> or <code>"flac"</code>: the format new segments are written in.</td></tr>
@@ -202,7 +202,7 @@
             <tr><td>export</td><td>The Export dialog's remembered values: output folder, base filename, format, whether to write an <code>.srt</code> and per-clip files.</td></tr>
             <tr><td>bundle</td><td><code>{"include_generated_audio": true, "include_imported_audio": true, "include_video": false, "audio_format": "wav"}</code> by default. What Save puts in the zip and how new segments are encoded. Editable from the Export dialog, which always sets <code>include_imported_audio</code>.</td></tr>
             <tr><td>video</td><td>Optional, top-level project only. <code>{"path": str, "offset_s": float}</code>: the reference video, relative to the <code>.tbaw</code>'s folder when both are on the same drive, else absolute, and the video time at the timeline's 0.</td></tr>
-            <tr><td>workspace</td><td>Optional. A workspace name that overrides the app-level one when this project opens.</td></tr>
+            <tr><td>workspace</td><td>Legacy field retained in older project files. Panel visibility is an app setting.</td></tr>
           </tbody>
         </table>
       </div>
@@ -328,7 +328,7 @@
         <g fill="var(--c2)"><rect x="12" y="41" width="4" height="8" rx="2"/><rect x="19" y="36" width="4" height="18" rx="2"/><rect x="26" y="39" width="4" height="12" rx="2"/></g>
         <g fill="var(--c3)"><rect x="33" y="34" width="4" height="22" rx="2"/><rect x="40" y="39" width="4" height="12" rx="2"/><rect x="47" y="42" width="4" height="6" rx="2"/></g>
       </svg>
-          <span class="brand-word">KokoroHF</span>
+          <span class="brand-word">Narraneer</span>
         </a>
         <p class="blurb">A text-based audio workflow. Write the transcript, cast the characters, and the audio follows the text. Not affiliated with the Kokoro or Audio8 model authors.</p>
       </div>
@@ -352,15 +352,15 @@
       <div>
         <h5>Project</h5>
         <ul>
-          <li><a href="https://github.com/asparks1987/KokoroHF" target="_blank" rel="noopener">GitHub</a></li>
-          <li><a href="https://github.com/asparks1987/KokoroHF/blob/main/README.md" target="_blank" rel="noopener">README</a></li>
-          <li><a href="https://github.com/asparks1987/KokoroHF/blob/main/LICENSE" target="_blank" rel="noopener">License</a></li>
-          <li><a href="https://github.com/asparks1987/KokoroHF/issues" target="_blank" rel="noopener">Issues</a></li>
+          <li><a href="https://github.com/asparks1987/Narraneer" target="_blank" rel="noopener">GitHub</a></li>
+          <li><a href="https://github.com/asparks1987/Narraneer/blob/main/README.md" target="_blank" rel="noopener">README</a></li>
+          <li><a href="https://github.com/asparks1987/Narraneer/blob/main/LICENSE" target="_blank" rel="noopener">License</a></li>
+          <li><a href="https://github.com/asparks1987/Narraneer/issues" target="_blank" rel="noopener">Issues</a></li>
         </ul>
       </div>
     </div>
     <div class="bottom">
-      <span>Apache-2.0 · KokoroHF 4.0 beta</span>
+      <span>Apache-2.0 · Narraneer 4.0 beta</span>
       <span>Kokoro by hexgrad · Audio8 models by Audio8 · Pedalboard by Spotify</span>
     </div>
   </div>

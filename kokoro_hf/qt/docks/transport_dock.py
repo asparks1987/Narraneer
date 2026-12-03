@@ -26,7 +26,7 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import (
     QButtonGroup, QDockWidget, QHBoxLayout, QLabel, QMenu, QProgressBar, QPushButton, QToolButton, QVBoxLayout,
-    QWidget,
+    QWidget, QComboBox,
 )
 
 from kokoro_hf.daw.timecode import format_position
@@ -56,6 +56,9 @@ class TransportDock(QDockWidget):
     stopRequested = Signal()
     loopToggled = Signal(bool)
     monitorChanged = Signal(str)  # "dub" | "original" | "both"
+    rewindRequested = Signal(float)
+    playbackRateChanged = Signal(float)
+    playSelectionRequested = Signal()
 
     def __init__(self, app, parent=None):
         super().__init__("Transport", parent)
@@ -95,6 +98,22 @@ class TransportDock(QDockWidget):
         self.time_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         row1.addSpacing(8)
         row1.addWidget(self.time_label)
+        self.rewind_btn = QPushButton("−5s")
+        self.rewind_btn.setToolTip("Rewind five seconds")
+        self.rewind_btn.clicked.connect(lambda: self.rewindRequested.emit(5.0))
+        row1.addWidget(self.rewind_btn)
+        self.play_selection_btn = QPushButton("Selection")
+        self.play_selection_btn.setToolTip("Play the selected text or clip with a short pre-roll")
+        self.play_selection_btn.clicked.connect(self.playSelectionRequested)
+        row1.addWidget(self.play_selection_btn)
+        self.speed_combo = QComboBox()
+        self.speed_combo.setToolTip("Pitch-preserving proof-listening speed")
+        for rate in (0.75, 0.9, 1.0, 1.1, 1.25, 1.5):
+            self.speed_combo.addItem(f"{rate:g}×", rate)
+        self.speed_combo.setCurrentIndex(2)
+        self.speed_combo.currentIndexChanged.connect(
+            lambda _index: self.playbackRateChanged.emit(float(self.speed_combo.currentData())))
+        row1.addWidget(self.speed_combo)
         row1.addStretch(1)
         self.monitor_group = QButtonGroup(self)
         self.monitor_group.setExclusive(True)
@@ -141,14 +160,22 @@ class TransportDock(QDockWidget):
         self.generate_dirty_action.triggered.connect(self.app.on_generate_clicked)
         self.auto_split_action = QAction("Auto-split then generate", self)
         self.auto_split_action.triggered.connect(self.app.auto_split_and_generate)
+        self.review_auto_split_action = QAction("Review auto-split…", self)
+        self.review_auto_split_action.triggered.connect(self.app.review_auto_split)
         self.split_paragraph_action = QAction("Split by paragraph", self)
         self.split_paragraph_action.setCheckable(True)
         self.split_paragraph_action.setChecked(bool(self.app.settings.get("auto_split_by_paragraph", False)))
         self.split_paragraph_action.toggled.connect(self._on_split_paragraph_toggled)
+        self.split_sentence_action = QAction("Split by sentence", self)
+        self.split_sentence_action.setCheckable(True)
+        self.split_sentence_action.setChecked(bool(self.app.settings.get("auto_split_by_sentence", False)))
+        self.split_sentence_action.toggled.connect(self._on_split_sentence_toggled)
         self.generate_menu.addAction(self.generate_dirty_action)
         self.generate_menu.addAction(self.auto_split_action)
+        self.generate_menu.addAction(self.review_auto_split_action)
         self.generate_menu.addSeparator()
         self.generate_menu.addAction(self.split_paragraph_action)
+        self.generate_menu.addAction(self.split_sentence_action)
         self.generate_btn.setMenu(self.generate_menu)
         row2.addWidget(self.generate_btn)
 
@@ -157,6 +184,11 @@ class TransportDock(QDockWidget):
         self.cancel_btn.clicked.connect(self.app.cancel_conversion)
         self.cancel_btn.setEnabled(False)
         row2.addWidget(self.cancel_btn)
+        self.pause_render_btn = QPushButton("Pause render")
+        self.pause_render_btn.setToolTip("Pause after the current clip finishes; resume without losing completed clips.")
+        self.pause_render_btn.clicked.connect(self.app.toggle_render_pause)
+        self.pause_render_btn.setEnabled(False)
+        row2.addWidget(self.pause_render_btn)
         row2.addStretch(1)
         layout.addLayout(row2)
 
@@ -177,7 +209,7 @@ class TransportDock(QDockWidget):
         if compact == self._compact:
             return
         self._compact = compact
-        buttons = (self.preview_btn, self.generate_btn, self.cancel_btn)
+        buttons = (self.preview_btn, self.generate_btn, self.cancel_btn, self.pause_render_btn)
         if compact:
             for button in buttons:
                 self._generation_row.removeWidget(button)
@@ -217,9 +249,15 @@ class TransportDock(QDockWidget):
         """`kind` is "info" | "error" | "warning" | "success" | "busy" and
         only changes the text color."""
         self._status_text = (message or "").split("\n")[0]
+        if self.progress_bar.maximum() == 0 and (kind == "error" or message.startswith("Audio8: model ready")):
+            self.progress_bar.setRange(0, 100)
         colors = {"error": "#ff5555", "warning": "orange", "success": "#2e8b57", "busy": "#1a73e8"}
         color = colors.get(kind)
         self.progress_bar.setStyleSheet(f"QProgressBar {{ color: {color}; }}" if color else "")
+        self._refresh_format()
+
+    def set_model_loading(self, loading: bool) -> None:
+        self.progress_bar.setRange(0, 0 if loading else 100)
         self._refresh_format()
 
     def set_progress(self, percent: float, detail: str = "", elapsed: float | None = None,
@@ -240,11 +278,22 @@ class TransportDock(QDockWidget):
     def set_busy(self, busy: bool) -> None:
         self._busy = busy
         self.generate_btn.setEnabled(not busy)
-        self.preview_btn.setEnabled(not busy)
+        # A dirty-clip render batch has explicit completion boundaries. Keep
+        # Preview available there so a short audition can be queued without
+        # cancelling or losing completed audiobook clips. Other jobs retain
+        # the normal one-job-at-a-time guard.
+        can_queue_preview = bool(getattr(self.app, "preview_queue_available", lambda: False)())
+        self.preview_btn.setEnabled(not busy or can_queue_preview)
         self.cancel_btn.setEnabled(busy)
+        self.pause_render_btn.setEnabled(bool(busy and getattr(self.app, "render_pause_available", lambda: False)()))
+        if not busy:
+            self.pause_render_btn.setText("Pause render")
         if not busy:
             self._detail_text = ""
         self._refresh_format()
+
+    def set_render_paused(self, paused: bool) -> None:
+        self.pause_render_btn.setText("Resume render" if paused else "Pause render")
 
     def is_busy(self) -> bool:
         return self._busy
@@ -262,6 +311,13 @@ class TransportDock(QDockWidget):
     def set_playing(self, playing: bool) -> None:
         self.play_btn.setEnabled(not playing)
         self.pause_btn.setEnabled(playing)
+
+    def set_playback_rate(self, rate: float) -> None:
+        index = self.speed_combo.findData(float(rate))
+        if index >= 0:
+            self.speed_combo.blockSignals(True)
+            self.speed_combo.setCurrentIndex(index)
+            self.speed_combo.blockSignals(False)
 
     # -- monitor toggle ----------------------------------------------------
 
@@ -287,6 +343,10 @@ class TransportDock(QDockWidget):
 
     def _on_split_paragraph_toggled(self, checked: bool) -> None:
         self.app.settings["auto_split_by_paragraph"] = checked
+        self.app.schedule_save()
+
+    def _on_split_sentence_toggled(self, checked: bool) -> None:
+        self.app.settings["auto_split_by_sentence"] = bool(checked)
         self.app.schedule_save()
         if self.app.transcript_dock is not None:
             self.app.transcript_dock.editor.refresh_split_rules()

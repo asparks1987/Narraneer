@@ -9,7 +9,6 @@ from PySide6.QtWidgets import QFileDialog
 import kokoro_hf.qt.app  # noqa: F401 - the app module first: the docks package imports it back
 from kokoro_hf.qt import project as project_io
 from kokoro_hf.qt.docks import video_dock
-from kokoro_hf.qt.workspace import ADVANCED, SIMPLE
 
 
 @pytest.fixture(autouse=True)
@@ -76,18 +75,17 @@ def test_real_player_is_built_muted_when_qt_multimedia_loads(qt_app, tmp_path, m
     qt_app.video_dock.set_video(None)
     assert dock.stack.currentWidget() is dock.message_label
 
-def test_video_dock_is_a_tab_in_advanced_and_hidden_in_simple(qt_app):
+def test_video_dock_is_a_tab_with_a_workspace_toggle(qt_app):
     dock = qt_app.video_dock
     assert dock.objectName() == "dock_video"
     assert dock in qt_app._all_docks()
-    assert qt_app.dockWidgetArea(dock) == Qt.DockWidgetArea.TopDockWidgetArea
+    assert qt_app.dockWidgetArea(dock) == Qt.DockWidgetArea.LeftDockWidgetArea
     assert dock in qt_app.tabifiedDockWidgets(qt_app.settings_dock)
-    assert qt_app.workspaces.active == ADVANCED
     assert not dock.isHidden()
 
-    qt_app.activate_workspace(SIMPLE)
+    qt_app.workspace_actions["Video"].trigger()
     assert dock.isHidden()
-    qt_app.activate_workspace(ADVANCED)
+    qt_app.workspace_actions["Video"].trigger()
     assert not dock.isHidden()
 
 

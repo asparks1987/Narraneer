@@ -54,7 +54,7 @@ from kokoro_hf.engine.caching import RESERVED_SUFFIX, compute_cache_key, effecti
 from kokoro_hf.engine.presets import filter_fx_preset_values, ir_safe_name, resolve_ir
 
 MAX_RECENT = 10
-PROJECT_FILTER = "KokoroHF project (*.tbaw *.json)"
+PROJECT_FILTER = "Narraneer project (*.tbaw *.json)"
 VIDEO_FILTER = "Video (*.mp4 *.mov *.mkv *.webm *.avi *.m4v);;All files (*)"
 AUDIO_FILTER = "Audio (*.wav *.flac *.ogg *.mp3 *.aiff *.aif);;All files (*)"
 DEFAULT_EXTENSION = ".tbaw"
@@ -99,7 +99,7 @@ MIXDOWN_JSON = "mixdown.json"
 CHILD_SOURCE_SEP = "#"
 
 # Entry prefixes this version owns and rewrites on every Save. Anything else
-# in a bundle (a directory a newer KokoroHF or a fourth engine added) is
+# in a bundle (a directory a newer Narraneer or a fourth engine added) is
 # copied through byte for byte so a file survives a round trip.
 _OWNED_FILES = {MANIFEST, DOCUMENT, PROJECT_JSON}
 _OWNED_DIRS = (FX_DIR + "/", AUDIO_GENERATED + "/", AUDIO_IMPORTED + "/", PROJECTS_DIR + "/", VIDEO_DIR + "/")
@@ -125,7 +125,7 @@ class ProjectError(Exception):
 
 
 class ProjectLockedError(ProjectError):
-    """Another KokoroHF holds the project dir's lock."""
+    """Another Narraneer holds the project dir's lock."""
 
 
 @dataclass
@@ -315,19 +315,19 @@ def read_manifest_from(zf: zipfile.ZipFile) -> dict:
     try:
         manifest = json.loads(zf.read(MANIFEST).decode("utf-8"))
     except KeyError:
-        raise ProjectError("Not a KokoroHF project: no manifest.json in the bundle.")
+        raise ProjectError("Not a Narraneer project: no manifest.json in the bundle.")
     except (json.JSONDecodeError, UnicodeDecodeError):
         raise ProjectError("The bundle's manifest.json is not valid JSON.")
     if not isinstance(manifest, dict) or manifest.get("format") != FORMAT:
-        raise ProjectError("Not a KokoroHF project: the manifest's format isn't \"tbaw\".")
+        raise ProjectError("Not a Narraneer project: the manifest's format isn't \"tbaw\".")
     version = manifest.get("version", 0)
     if not isinstance(version, int) or version > SUPPORTED_VERSION:
-        raise ProjectError(f"This project was made with a newer KokoroHF (bundle version {version}, "
+        raise ProjectError(f"This project was made with a newer Narraneer (bundle version {version}, "
                            f"this build reads up to {SUPPORTED_VERSION}).")
     requires = manifest.get("requires", []) or []
     unknown = [str(r) for r in requires if str(r) not in SUPPORTED_FEATURES]
     if unknown:
-        raise ProjectError("This project needs a feature this KokoroHF doesn't have: " + ", ".join(unknown))
+        raise ProjectError("This project needs a feature this Narraneer doesn't have: " + ", ".join(unknown))
     if not manifest.get("project_id"):
         manifest["project_id"] = new_project_id()
     return manifest
@@ -488,7 +488,7 @@ class ProjectLock:
                 fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:
             handle.close()
-            raise ProjectLockedError("This project is already open in another KokoroHF window.")
+            raise ProjectLockedError("This project is already open in another Narraneer window.")
         self._handle = handle
         return self
 

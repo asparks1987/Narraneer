@@ -149,6 +149,15 @@ class Transport(QObject):
         self.loop_range: Optional[tuple] = None
         # The sidechain's state while any loaded clip ducks, else None.
         self._duck: Optional[mixer.DuckState] = None
+        # Proof-listening controls.  The source schedules stay untouched so
+        # changing the audition rate can rebuild the playback cache without
+        # changing the project or its rendered files.
+        self._source_schedule = []
+        self._source_alt_schedule = []
+        self._source_total_duration_s = None
+        self._duck_db = mixer.DEFAULT_DUCK_DB
+        self._playback_rate = 1.0
+        self._play_limit_frame: Optional[int] = None
         self._timer = QTimer(self)
         self._timer.setInterval(POSITION_TIMER_MS)
         self._timer.timeout.connect(self._on_tick)
@@ -166,6 +175,10 @@ class Transport(QObject):
     @property
     def sample_rate(self) -> int:
         return self._sample_rate
+
+    @property
+    def playback_rate(self) -> float:
+        return self._playback_rate
 
     def position(self) -> float:
         with self._lock:
@@ -205,13 +218,17 @@ class Transport(QObject):
         freshly generated clip becomes audible mid-playback (this is also
         what `reload()` is for). `duck_db` is how far a ducked clip goes
         down under speech (`Document.settings["duck_db"]`)."""
+        self._source_schedule = list(schedule or [])
+        self._source_alt_schedule = list(alt_schedule or [])
+        self._source_total_duration_s = total_duration_s
+        self._duck_db = duck_db
         if sample_rate:
             new_rate = int(sample_rate)
         else:
             new_rate = self._sample_rate
-        clips = self._load_schedule(schedule, new_rate)
+        clips = self._load_schedule(self._source_schedule, new_rate, self._playback_rate)
         alt_clips = [replace(c, duck=False, sidechain=False)
-                     for c in self._load_schedule(alt_schedule or [], new_rate)]
+                     for c in self._load_schedule(self._source_alt_schedule, new_rate, self._playback_rate)]
         mixes = {
             "dub": clips,
             "original": alt_clips,
@@ -219,6 +236,10 @@ class Transport(QObject):
         }
         total = max(mixer.total_frames(clips), mixer.total_frames(alt_clips))
         if total_duration_s is not None:
+            # The audition rate changes the audio inside each clip, not the
+            # project's timeline.  Keeping timeline seconds stable means the
+            # playhead, selection ranges, markers, and transcript alignment
+            # remain meaningful while proof listening is accelerated.
             total = max(total, int(round(total_duration_s * new_rate)))
 
         rate_changed = new_rate != self._sample_rate
@@ -250,7 +271,7 @@ class Transport(QObject):
         self.positionChanged.emit(self.position())
 
     @staticmethod
-    def _load_schedule(schedule: list, rate: int) -> list:
+    def _load_schedule(schedule: list, rate: int, playback_rate: float = 1.0) -> list:
         """`LoadedClip`s for the entries that have a readable file."""
         clips = []
         for item in schedule:
@@ -260,6 +281,21 @@ class Transport(QObject):
                 samples = mixer.load_clip_samples(item.path, rate, item.post_config, item.slice)
             except Exception:
                 continue
+            stretched = False
+            if playback_rate != 1.0 and len(samples) > 1:
+                try:
+                    # librosa's phase-vocoder keeps pitch stable while the
+                    # user scrubs through an arrangement at a different rate.
+                    import librosa
+                    samples = librosa.effects.time_stretch(
+                        samples.astype(np.float32, copy=False), rate=float(playback_rate)
+                    ).astype(np.float32, copy=False)
+                    stretched = True
+                except Exception:
+                    # Proof listening must still work on minimal installs;
+                    # leave the clip at normal speed if the optional DSP is
+                    # unavailable.
+                    pass
             clips.append(loaded_clip_for(item, samples, rate))
         return clips
 
@@ -269,6 +305,41 @@ class Transport(QObject):
         self.load(schedule, sample_rate=sample_rate, total_duration_s=total_duration_s, alt_schedule=alt_schedule,
                   duck_db=duck_db)
 
+    def set_playback_rate(self, rate: float) -> None:
+        """Set pitch-preserving proof-listening speed and rebuild the cache."""
+        try:
+            rate = max(0.75, min(1.5, float(rate)))
+        except (TypeError, ValueError):
+            rate = 1.0
+        if abs(rate - self._playback_rate) < 1e-4:
+            return
+        self._playback_rate = rate
+        if self._source_schedule or self._source_alt_schedule:
+            self.load(self._source_schedule, sample_rate=self._sample_rate,
+                      total_duration_s=self._source_total_duration_s,
+                      alt_schedule=self._source_alt_schedule, duck_db=self._duck_db)
+
+    def rewind(self, seconds: float = 5.0) -> None:
+        """Move the playhead backwards while preserving play/pause state."""
+        self.seek(self.position() - max(0.0, float(seconds)))
+
+    def play_from_range(self, start_s: float, end_s: float, pre_roll_s: float = 0.25) -> None:
+        """Play a bounded range, with a small lead-in for proof listening."""
+        start = max(0.0, float(start_s))
+        end = min(self.duration(), float(end_s))
+        if end <= start:
+            return
+        with self._lock:
+            self._frame = int(round(max(0.0, start - max(0.0, float(pre_roll_s))) * self._sample_rate))
+            self._play_limit_frame = int(round(end * self._sample_rate))
+            self._ended = False
+            if self._duck is not None:
+                self._duck.reset()
+        self._open_stream()
+        self._set_state("playing")
+        self._timer.start()
+        self.positionChanged.emit(self.position())
+
     # -- control -------------------------------------------------------------------
 
     def play(self) -> None:
@@ -277,6 +348,7 @@ class Transport(QObject):
         with self._lock:
             if self._frame >= self._total_frames:
                 self._frame = 0
+            self._play_limit_frame = None
             self._ended = False
         self._open_stream()
         self._set_state("playing")
@@ -296,6 +368,7 @@ class Transport(QObject):
         self._timer.stop()
         with self._lock:
             self._frame = 0
+            self._play_limit_frame = None
             self._ended = False
             if self._duck is not None:
                 self._duck.reset()
@@ -321,6 +394,7 @@ class Transport(QObject):
         frame = int(round(max(0.0, seconds) * self._sample_rate))
         with self._lock:
             self._frame = min(frame, self._total_frames)
+            self._play_limit_frame = None
             self._ended = False
             if self._duck is not None:
                 self._duck.reset()
@@ -362,6 +436,7 @@ class Transport(QObject):
             total = self._total_frames
             loop = self.loop
             loop_range = self.loop_range
+            play_limit = self._play_limit_frame
             duck = self._duck
         new_frame = frame + frames
         if loop_range is not None and frame < loop_range[1] <= new_frame:
@@ -380,7 +455,10 @@ class Transport(QObject):
         ended = False
         # Short of a loop region's end, playback runs on through silence.
         looping_region = loop_range is not None and new_frame < loop_range[1]
-        if new_frame >= total and not looping_region:
+        if play_limit is not None and new_frame >= play_limit:
+            new_frame = play_limit
+            ended = True
+        elif new_frame >= total and not looping_region:
             if loop and total > 0:
                 new_frame = new_frame % total
             else:

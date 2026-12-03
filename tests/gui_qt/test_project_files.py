@@ -1018,7 +1018,7 @@ def _manifest(**overrides):
 def test_open_rejects_newer_version_and_unknown_requires_by_name(tmp_path, isolated_dirs):
     newer = str(tmp_path / "newer.tbaw")
     _write_bundle(newer, _manifest(version=2))
-    with pytest.raises(project_io.ProjectError, match="newer KokoroHF"):
+    with pytest.raises(project_io.ProjectError, match="newer Narraneer"):
         project_io.inspect_bundle(newer)
 
     needs = str(tmp_path / "needs.tbaw")
@@ -1297,7 +1297,7 @@ def test_launch_starts_untitled_in_a_locked_project_dir(qt_app):
     assert os.path.isfile(os.path.join(qt_app.project_dir, "document.json"))
     assert project_io.is_locked(qt_app.project_dir)
     assert qt_app.project_dir.startswith(project_io.projects_root())
-    assert qt_app.windowTitle() == "Untitled - KokoroHF"
+    assert qt_app.windowTitle() == "Untitled - Narraneer"
 
 
 def test_save_as_then_open_restores_text_and_clips(qt_app, tmp_path):
@@ -1349,12 +1349,12 @@ def test_autosave_writes_the_project_dir_never_the_zip_and_dirty_is_by_digest(qt
     assert (os.path.getsize(path), os.path.getmtime(path)) == stamp
     assert qt_app.is_project_dirty() is True
     assert project_io.read_session(qt_app.project_dir)["dirty"] is True
-    assert qt_app.windowTitle() == "auto* - KokoroHF"
+    assert qt_app.windowTitle() == "auto* - Narraneer"
 
     qt_app.save_project()
     qt_app.wait_for_project_io()
     assert qt_app.is_project_dirty() is False
-    assert qt_app.windowTitle() == "auto - KokoroHF"
+    assert qt_app.windowTitle() == "auto - Narraneer"
     assert project_io.load_project(path).document.text == "typed later"
 
 

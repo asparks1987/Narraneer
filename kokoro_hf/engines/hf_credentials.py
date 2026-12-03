@@ -5,8 +5,8 @@ import sys
 from ctypes import wintypes
 
 
-TARGET = "KokoroHF:HuggingFace"
-LEGACY_TARGET = "KokoroGUI:HuggingFace"
+TARGET = "Narraneer:HuggingFace"
+LEGACY_TARGETS = ("KokoroHF:HuggingFace", "KokoroGUI:HuggingFace")
 GENERIC = 1
 PERSIST_LOCAL_MACHINE = 2
 NOT_FOUND = 1168
@@ -41,7 +41,11 @@ def saved_token():
     if sys.platform != "win32":
         return None
     api = _api()
-    return _read_token(api, TARGET) or _read_token(api, LEGACY_TARGET)
+    for target in (TARGET, *LEGACY_TARGETS):
+        token = _read_token(api, target)
+        if token:
+            return token
+    return None
 
 
 def _read_token(api, target):
@@ -73,14 +77,14 @@ def forget_token():
     if sys.platform != "win32":
         return
     api = _api()
-    for target in (TARGET, LEGACY_TARGET):
+    for target in (TARGET, *LEGACY_TARGETS):
         if not api.CredDeleteW(target, GENERIC, 0) and ctypes.get_last_error() != NOT_FOUND:
             raise OSError("Windows Credential Manager could not remove the Hugging Face token.")
 
 
 def get_token():
     token = saved_token()
-    if token or os.environ.get("KOKOROHF_INSTALLED") == "1":
+    if token or any(os.environ.get(key) == "1" for key in ("NARRANEER_INSTALLED", "KOKOROHF_INSTALLED")):
         return token
     from huggingface_hub import get_token as cli_token
     return cli_token()

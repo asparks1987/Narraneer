@@ -90,7 +90,7 @@ from PySide6.QtWidgets import QMenu, QTextEdit, QToolTip, QWidget
 from kokoro_hf.daw import fit as fit_ops
 from kokoro_hf.daw import derived, imported, segment_view
 from kokoro_hf.daw.auto_split import plan_auto_split_clips
-from kokoro_hf.daw.undo import ApplyWordsCommand, AssignCharacterCommand, TextEditCommand
+from kokoro_hf.daw.undo import ApplyWordsCommand, AssignCharacterCommand, JoinClipsCommand, SplitClipAtCommand, TextEditCommand
 from kokoro_hf.engine.segmenting import PAUSE, WORD
 from kokoro_hf.qt import project as project_io
 from kokoro_hf.qt import theme
@@ -1556,7 +1556,35 @@ class TranscriptEditor(QTextEdit):
         """Split out from `contextMenuEvent` so tests can inspect the menu's
         contents without ever calling the blocking `.exec()`."""
         menu = self.createStandardContextMenu()
+        # Route Delete through the same placeholder guard as the Delete key.
+        for standard_action in menu.actions():
+            if standard_action.objectName() == "edit-delete":
+                delete = menu.addAction("Delete")
+                menu.insertAction(standard_action, delete)
+                menu.removeAction(standard_action)
+                delete.setEnabled(self.textCursor().hasSelection() and not self.isReadOnly())
+                delete.triggered.connect(self._delete_selection)
+                break
         menu.addSeparator()
+        menu.addAction("Auto-split", self.app.auto_split).setEnabled(
+            not self.isReadOnly() and not self.app.is_busy())
+
+        selection_repair = menu.addAction("Regenerate selection…")
+        selection_repair.setToolTip("Audition the selected passage, then split and regenerate only that passage.")
+        selection_repair.setEnabled(self._selection_can_be_repaired() and not self.app.is_busy())
+        selection_repair.triggered.connect(self._regenerate_selection)
+
+        clip, cursor = self.app.document.clip_covering(self.textCursor().position()), self.textCursor()
+        split = menu.addAction("Split clip at cursor")
+        split.setEnabled(not self.isReadOnly() and not self.app.is_busy() and clip is not None
+                         and clip.source == "generated"
+                         and (extent := self.app.document.clip_extent(clip.id)) is not None
+                         and extent[0] < cursor.position() < extent[1])
+        split.triggered.connect(lambda: self._split_clip_at_cursor())
+        join = menu.addAction("Join with next clip")
+        next_clip = self._next_joinable_clip(clip)
+        join.setEnabled(not self.isReadOnly() and not self.app.is_busy() and next_clip is not None)
+        join.triggered.connect(lambda: self._join_clip_with_next())
 
         characters_menu = menu.addMenu("Characters")
         characters = self.app.document.characters
@@ -1565,13 +1593,107 @@ class TranscriptEditor(QTextEdit):
             action = characters_menu.addAction(character.name)
             action.triggered.connect(lambda checked=False, cid=character.id: self._assign_character(cid))
 
+        pronunciation = menu.addAction("Add pronunciation rule…")
+        pronunciation.setEnabled(bool(cursor.hasSelection()) and not self.isReadOnly())
+        pronunciation.setToolTip("Open the Lexicon with the selected word or phrase ready to edit.")
+        pronunciation.triggered.connect(self._open_pronunciation_rule)
+
         return menu
+
+    def _selection_can_be_repaired(self) -> bool:
+        cursor = self.textCursor()
+        if not cursor.hasSelection():
+            return False
+        start, end = cursor.selectionStart(), cursor.selectionEnd()
+        left = self.app.document.clip_covering(start)
+        right = self.app.document.clip_covering(max(start, end - 1))
+        return (left is not None and left is right and left.source == "generated"
+                and not left.is_nested and not left.is_bed)
+
+    def _regenerate_selection(self) -> None:
+        if not self._selection_can_be_repaired():
+            return
+        cursor = self.textCursor()
+        start, end = cursor.selectionStart(), cursor.selectionEnd()
+        text = cursor.selectedText()
+        from kokoro_hf.qt.selection_repair import SelectionRepairDialog
+        dialog = SelectionRepairDialog(
+            text,
+            preview=self.app.preview_conversion,
+            apply=lambda: self.app.apply_selection_repair(start, end),
+            parent=self,
+        )
+        dialog.exec()
+
+    def _next_joinable_clip(self, clip):
+        if clip is None or clip.source != "generated":
+            return None
+        extent = self.app.document.clip_extent(clip.id)
+        if extent is None:
+            return None
+        candidates = []
+        for other in self.app.document.clips:
+            other_extent = self.app.document.clip_extent(other.id)
+            if other_extent is not None and other_extent[0] == extent[1]:
+                candidates.append(other)
+        if len(candidates) != 1:
+            return None
+        other = candidates[0]
+        return other if other.source == "generated" and other.character_id == clip.character_id \
+            and other.gap_before_s == 0.0 and other.timeline_timestamp is None else None
+
+    def _split_clip_at_cursor(self) -> None:
+        cursor = self.textCursor()
+        clip = self.app.document.clip_covering(cursor.position())
+        if clip is None:
+            return
+        self.app.document.undo_stack.push(SplitClipAtCommand(clip.id, cursor.position()))
+        self.rehighlight()
+        self.app.schedule_save()
+        self.app.refresh_timeline()
+
+    def _join_clip_with_next(self) -> None:
+        clip = self.app.document.clip_covering(self.textCursor().position())
+        other = self._next_joinable_clip(clip)
+        if other is None:
+            return
+        self.app.document.undo_stack.push(JoinClipsCommand(clip.id, other.id))
+        self.rehighlight()
+        self.app.schedule_save()
+        self.app.refresh_timeline()
+
+    def _delete_selection(self) -> None:
+        cursor = self.textCursor()
+        if self.isReadOnly() or not cursor.hasSelection():
+            return
+        start, end = cursor.selectionStart(), cursor.selectionEnd()
+        if self.edit_touches_placeholder(start, end):
+            self._placeholder_status(start, end)
+            return
+        cursor.removeSelectedText()
 
     def _assign_character(self, character_id: str) -> None:
         cursor = self.textCursor()
         if not cursor.hasSelection():
             return
         self._push_assign_character(cursor.selectionStart(), cursor.selectionEnd(), character_id)
+
+    def _open_pronunciation_rule(self) -> None:
+        """Seed the reusable lexicon editor from the selected manuscript text."""
+        cursor = self.textCursor()
+        if not cursor.hasSelection() or self.isReadOnly():
+            return
+        text = cursor.selectedText().replace("\u2029", " ").strip()
+        if not text:
+            return
+        dock = getattr(self.app, "lexicon_dock", None)
+        if dock is None:
+            return
+        dock.orig_edit.setText(text)
+        dock.replace_edit.clear()
+        dock.show()
+        dock.raise_()
+        dock.replace_edit.setFocus()
 
     # -- Copy/paste split-vs-inherit semantics ------------------------------
 

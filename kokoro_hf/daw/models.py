@@ -85,6 +85,9 @@ class Character(Tracked):
     # `overrides["variant"]` swaps the reference and the segment key follows
     # through the normal voice fingerprint. Ignored for other backends.
     variants: dict = field(default_factory=dict)
+    # Optional stable Audio8 reference version (for example ``v002``). None
+    # follows the current reference named in preset_data["voice"].
+    voice_version: Optional[str] = None
     # The global character library entry this record is a live-linked view
     # of (grill WF12, kokoro_hf/daw/library.py), or None for a character
     # local to this project. The record stays inlined either way, so a
@@ -92,7 +95,7 @@ class Character(Tracked):
     library_id: Optional[str] = None
     id: str = field(default_factory=_new_id)
     # Fields this version doesn't know, carried through a load/save so an
-    # older KokoroHF doesn't strip what a newer one wrote (see
+    # older Narraneer doesn't strip what a newer one wrote (see
     # serialization.py). Nothing in the app reads it. For a Character it
     # also holds `extra["preset_data"]`: the preset keys ALLOWED_PRESET_KEYS
     # strips from what reaches a config dict.
@@ -259,6 +262,10 @@ class Clip(Tracked):
     # Locked in time: ripple on regenerate never moves it (subtitle cues set
     # it). A drag still does. Not the same as having a `timeline_timestamp`.
     pinned: bool = False
+    # Keep the manuscript and its timeline slot visible, but omit this
+    # passage from playback and export. This is deliberately separate from
+    # deleting the clip so an author can restore a skipped passage later.
+    skip_reading: bool = False
     # A nested clip's subproject: `{"kind": "embedded", "id": project_id}`
     # (the child bundle rides inside the parent at `projects/<id>.tbaw`) or
     # `{"kind": "linked", "id": project_id, "path": relative_or_absolute}`
@@ -915,6 +922,18 @@ class Document(Tracked):
         self._normalize_runs()
 
     # -- UI-driven authoring (Q20): Characters menu / paste-splitting ------
+
+    def delete_clip(self, clip_id: str) -> None:
+        """Remove the clip assignment while retaining its transcript text."""
+        clip = self.get_clip(clip_id)
+        if clip is None or clip.is_nested or clip.is_bed:
+            return
+        self.runs = [
+            Run(text=run.text, extra=run.extra) if run.clip_id == clip_id else run
+            for run in self.runs
+        ]
+        self._normalize_runs()
+        self.clips = [item for item in self.clips if item.id != clip_id]
 
     def assign_character_to_range(self, start: int, end: int, character_id: Optional[str]) -> Clip:
         """Assigns `character_id` to `self.text[start:end]`, creating a new

@@ -6,8 +6,10 @@ python_version: 3.12.12
 app_file: app.py
 ---
 
-Dedicated GPU worker for Narraneer. The browser also accepts a reference WAV,
-its transcript, and chapter text. Chapter output is a downloadable 44.1 kHz WAV.
+Dedicated GPU worker and audiobook studio for Narraneer. The browser accepts a
+reference WAV, its transcript, and chapter text, with controls for batch size,
+token limit, sampling, and fast CUDA matrix operations. Chapter output is a
+downloadable 44.1 kHz WAV.
 Use a voice reference of 30 seconds or less with the transcript of that recording.
 
 ## Deploy on Hugging Face
@@ -50,7 +52,8 @@ hf upload asparks3410/Narraneer . . --repo-type=space --exclude ".cache/**" ".en
 
 ## Desktop batch size
 
-The dedicated worker accepts 128 segments per request by default. To tune
+The dedicated worker and browser page default to 128 segments per request. The
+desktop Audio8 Space Batch Size also defaults to 128. To tune
 that limit for the selected hardware, add the Space variable
 `NARRANEER_MAX_BATCH` in **Settings > Variables and secrets** (for example,
 `256`). The dedicated worker accepts values from 1 to 512. After the Space
@@ -59,5 +62,7 @@ uses the lower of its setting and the limit advertised by the Space. ZeroGPU
 keeps its separate worker limit of 16.
 
 GPU memory use depends on the batch size, segment lengths, voice reference,
-and Max New Tokens. If a request runs out of GPU memory, lower Space Batch
-Size and retry. Keep the same model and sampling settings.
+and Max New Tokens. If a batch runs out of memory, the worker automatically
+splits it and retains the segment order. A single segment can still exceed
+available VRAM; shorten it or choose a larger GPU tier. Fast CUDA matrix
+operations can be disabled for full float32 matrix precision.

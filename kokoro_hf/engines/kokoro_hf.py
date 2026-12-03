@@ -1,6 +1,7 @@
 """Kokoro inference on the signed-in user's private Gradio dedicated GPU Space."""
 import tempfile
 import threading
+import time
 from pathlib import Path
 
 import soundfile as sf
@@ -11,6 +12,7 @@ from kokoro_hf.engines.base import (
     BackendHooksMixin, ConfigField, ConfigFieldType, EngineCapabilities, Synthesis, VoiceInfo, common_fields,
 )
 from kokoro_hf.engines.kokoro_voices import LANGUAGES, VOICE_DB
+from kokoro_hf.network import prefer_ipv4
 from kokoro_hf.engines.registry import register_engine
 
 
@@ -26,15 +28,31 @@ class RemoteModel(ModelBase):
 
     def _connect(self, token, repo):
         from gradio_client import Client
+        prefer_ipv4()
         if not token:
             raise RuntimeError("Open Options > Hugging Face Space to connect your account.")
         import httpx
-        from kokoro_hf.engines.audio8_hf import checked_space
+        from kokoro_hf.engines.audio8_hf import RETRY_DELAYS, _temporary_connection_error, checked_space
+
+        def retry(action):
+            for attempt in range(len(RETRY_DELAYS) + 1):
+                try:
+                    return action()
+                except Exception as error:
+                    if not _temporary_connection_error(error) or attempt == len(RETRY_DELAYS):
+                        raise
+                    # Keep this legacy remote backend as resilient as the
+                    # Audio8 backend when a Space is waking or a route resets.
+                    time.sleep(RETRY_DELAYS[attempt])
 
         def get(url):
-            response = httpx.get(url, headers={"Authorization": f"Bearer {token}"}, timeout=12)
-            response.raise_for_status()
-            return response.json()
+            def request():
+                response = httpx.get(url, headers={"Authorization": f"Bearer {token}"}, timeout=12,
+                                     follow_redirects=True)
+                response.raise_for_status()
+                return response.json()
+
+            return retry(request)
 
         _, url = checked_space(get, repo)
         if self.client is not None:
@@ -42,8 +60,9 @@ class RemoteModel(ModelBase):
             self.downloads.cleanup()
             self.client = None
         self.downloads = tempfile.TemporaryDirectory(prefix="kokorohf-hf-")
-        self.client = Client(url, hf_token=token,
-                             download_files=self.downloads.name, verbose=False, analytics_enabled=False)
+        self.client = retry(lambda: Client(url, hf_token=token,
+                                           download_files=self.downloads.name, verbose=False,
+                                           analytics_enabled=False))
         self.connection = (token, repo)
 
     def synthesize(self, text, voice, speed, lang_code, params):

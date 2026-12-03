@@ -347,6 +347,20 @@ class BackendHooksMixin:
     def was_cancelled(self) -> bool:
         return self.engine.cancel_event.is_set()
 
+    def pause_render(self) -> None:
+        hook = getattr(self.engine, "pause_render", None)
+        if callable(hook):
+            hook()
+
+    def resume_render(self) -> None:
+        hook = getattr(self.engine, "resume_render", None)
+        if callable(hook):
+            hook()
+
+    def is_render_paused(self) -> bool:
+        hook = getattr(self.engine, "is_render_paused", None)
+        return bool(hook()) if callable(hook) else False
+
     @property
     def sample_rate(self) -> int:
         return int(getattr(self.engine, "SAMPLE_RATE", 24000) or 24000)

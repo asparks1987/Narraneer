@@ -65,7 +65,8 @@ def import_presets_to_library(presets_dir: str, library: CharacterLibrary) -> li
     imported = []
     for index, (name, preset_data) in enumerate(sorted(_load_preset_files(presets_dir).items())):
         color = DEFAULT_HIGHLIGHT_PALETTE[index % len(DEFAULT_HIGHLIGHT_PALETTE)]
-        character = Character.from_preset_dict(name, preset_data, highlight_color=color)
+        backend_id = preset_data.pop("backend_id", "kokoro")
+        character = Character.from_preset_dict(name, preset_data, highlight_color=color, backend_id=backend_id)
         match = next((e for e in existing if _same_character(e, character)), None)
         if match is not None:
             imported.append(match.library_id)
@@ -100,7 +101,9 @@ def seed_characters(library: CharacterLibrary, settings: dict | None = None) -> 
     if entries:
         return [linked_copy(entry) for entry in entries]
     seeded = filter_allowed_keys(settings or {}, ALLOWED_PRESET_KEYS)
-    return [Character.from_preset_dict(DEFAULT_CHARACTER_NAME, seeded, highlight_color=DEFAULT_HIGHLIGHT_PALETTE[0])]
+    backend_id = (settings or {}).get("default_engine") or "kokoro"
+    return [Character.from_preset_dict(DEFAULT_CHARACTER_NAME, seeded, highlight_color=DEFAULT_HIGHLIGHT_PALETTE[0],
+                                       backend_id=backend_id)]
 
 
 def migrate_legacy_settings_to_document(settings: dict, library: CharacterLibrary) -> Document:

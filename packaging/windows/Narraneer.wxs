@@ -1,0 +1,45 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
+  <Package Name="Narraneer" Manufacturer="Narraneer" Version="$(var.Version)"
+           UpgradeCode="82E80592-01DF-49B2-9EC8-3CD86DB4CB8E" Scope="perMachine"
+           InstallerVersion="500" Compressed="yes">
+    <MajorUpgrade Schedule="afterInstallInitialize" AllowSameVersionUpgrades="yes"
+                  DowngradeErrorMessage="A newer version of Narraneer is already installed." />
+    <!-- The predecessor MSI versions do not participate in Narraneer's version comparison. -->
+    <Upgrade Id="1B397FD0-1F31-4B97-A070-A6370CBDAF25">
+      <UpgradeVersion Minimum="0.0.0" Property="KOKOROHF_INSTALLED" />
+    </Upgrade>
+    <Upgrade Id="38E56827-EA47-4198-845D-9696341AE831">
+      <UpgradeVersion Minimum="0.0.0" Property="KOKOROHF_LEGACY_INSTALLED" />
+    </Upgrade>
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+    <Launch Condition="Installed OR (VersionNT64 AND WINDOWSBUILD &gt;= 22000)"
+            Message="Narraneer requires Windows 11 x64." />
+    <Property Id="ARPPRODUCTICON" Value="Narraneer.exe" />
+    <Property Id="ARPURLINFOABOUT" Value="https://asparks1987.github.io/Narraneer/" />
+    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT" Value="Open Narraneer and configure optional GPU or cloud rendering" />
+    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOX" Value="1" />
+    <Icon Id="Narraneer.exe" SourceFile="$(var.Stage)\runtime\pythonw.exe" />
+    <WixVariable Id="WixUILicenseRtf" Value="$(var.LicenseRtf)" />
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="Narraneer" />
+    </StandardDirectory>
+    <StandardDirectory Id="DesktopFolder" />
+    <StandardDirectory Id="ProgramMenuFolder" />
+    <Feature Id="Narraneer" Title="Narraneer" Level="1">
+      <ComponentGroupRef Id="Payload" />
+    </Feature>
+    <CustomAction Id="LaunchNarraneer" FileRef="RuntimePythonw"
+                  ExeCommand="-E -s -B &quot;[INSTALLFOLDER]app\main.py&quot; --installed --installer-finish"
+                  Return="asyncNoWait" Impersonate="yes" />
+    <Property Id="WINDOWSBUILD">
+      <RegistrySearch Id="ReadWindowsBuild" Root="HKLM" Key="SOFTWARE\Microsoft\Windows NT\CurrentVersion"
+                      Name="CurrentBuildNumber" Type="raw" Bitness="always64" />
+    </Property>
+    <ui:WixUI Id="WixUI_Minimal" />
+    <UI>
+      <Publish Dialog="ExitDialog" Control="Finish" Event="DoAction" Value="LaunchNarraneer"
+               Condition="WIXUI_EXITDIALOGOPTIONALCHECKBOX = 1 AND NOT Installed" />
+    </UI>
+  </Package>
+</Wix>

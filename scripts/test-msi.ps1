@@ -21,17 +21,17 @@ $principal = [Security.Principal.WindowsPrincipal]::new($identity)
 if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
     throw 'Run the Program Files install and uninstall test from an elevated PowerShell session.'
 }
-$installed = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'KokoroHF'
+$installed = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Narraneer'
 $shortcuts = @(
-    (Join-Path ([Environment]::GetFolderPath('CommonDesktopDirectory')) 'KokoroHF.lnk')
-    (Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'KokoroHF.lnk')
+    (Join-Path ([Environment]::GetFolderPath('CommonDesktopDirectory')) 'Narraneer.lnk')
+    (Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'Narraneer.lnk')
 )
 foreach ($path in @($installed) + $shortcuts) {
     if (Test-Path -LiteralPath $path) {
         throw "Use a clean Windows machine for MSI testing. This path already exists: $path"
     }
 }
-$testDir = Join-Path ([IO.Path]::GetTempPath()) ("kokorohf-msi-test-" + [guid]::NewGuid().ToString('N'))
+$testDir = Join-Path ([IO.Path]::GetTempPath()) ("narraneer-msi-test-" + [guid]::NewGuid().ToString('N'))
 $null = New-Item -ItemType Directory -Path $testDir
 
 function Run-Msi([string] $Mode, [string] $Log) {

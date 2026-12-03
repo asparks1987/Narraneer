@@ -10,7 +10,6 @@ from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import monotonic
-from urllib.parse import urlsplit
 from zipfile import ZipFile
 
 import httpx
@@ -19,6 +18,7 @@ import soundfile as sf
 
 from kokoro_hf.engine.caching import voice_fingerprint
 from kokoro_hf.engines import hf_credentials, hf_setup
+from kokoro_hf.network import https_url, prefer_ipv4
 
 
 MODEL_REVISION = "20e519d6e2c485ea1544f95f1fcaa6de6712bfc2"
@@ -26,8 +26,11 @@ SAMPLE_RATE = 44100
 MAX_REFERENCE_SECONDS = 30
 PROTOCOL = 3
 MAX_SPACE_BATCH = 512
-RETRY_DELAYS = (1, 2, 4)
-TRANSIENT_HTTP_STATUS = (408, 502, 503, 504)
+# A waking dedicated Space can take 20–40 seconds to accept its first request.
+# Keep the retries bounded, but allow a complete slow-start window before the
+# desktop reports a connectivity failure.
+RETRY_DELAYS = (1, 2, 4, 8, 15, 30)
+TRANSIENT_HTTP_STATUS = (408, 425, 429, 500, 502, 503, 504)
 
 
 class Audio8SpaceError(RuntimeError):
@@ -82,18 +85,32 @@ def checked_space(get, repo=None):
         raise Audio8SpaceError(f"Audio8 Space is {stage}. Open {repo} to see its status.")
     subdomain = info.get("subdomain")
     url = info.get("host") or (f"https://{subdomain}.hf.space" if subdomain else None)
-    host = urlsplit(url or "")
-    if host.scheme != "https" or not (host.hostname or "").endswith(".hf.space"):
+    try:
+        url = https_url(url, host_suffix=".hf.space")
+    except ValueError:
         raise Audio8SpaceError(f"Hugging Face returned an invalid app hostname for {repo}.")
     return repo, url
 
 
 def _temporary_connection_error(exc):
-    return (
-        isinstance(exc, (httpx.TransportError, ConnectionError, TimeoutError))
+    if (
+        isinstance(exc, (httpx.TransportError, ConnectionError, TimeoutError, OSError))
         or (isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code in TRANSIENT_HTTP_STATUS)
         or (isinstance(exc, ValueError) and str(exc) == "Server stopped.")
-    )
+    ):
+        return True
+    # gradio-client can wrap a reset/timeout while fetching its config in a
+    # plain ValueError or RuntimeError. Treat only clearly network-shaped
+    # messages as transient; application errors must still surface immediately.
+    message = str(exc).casefold()
+    return any(token in message for token in (
+        "connection reset", "connection aborted", "connection refused",
+        "connection closed", "broken pipe", "timed out", "timeout",
+        "network is unreachable", "could not fetch", "failed to fetch",
+        "server stopped", "temporarily unavailable", "502 bad gateway",
+        "503 service unavailable", "upstream", "not responding",
+        "connection error", "network error",
+    ))
 
 
 def _job_error(exc):
@@ -104,6 +121,8 @@ def _job_error(exc):
     response = getattr(exc, "response", None)
     status = getattr(response, "status_code", None)
     message = str(exc).lower()
+    if any(part in message for part in ("out of memory", "cuda out of memory", "batch too large", "too many items")):
+        return Audio8SpaceError("The Audio8 Space ran out of GPU memory for this batch.")
     if "audio8_reference_expired" in message:
         return _ReferenceExpired("The Audio8 reference expired in the Space.")
     if "quota" in message or "gpu time remaining" in message:
@@ -112,7 +131,7 @@ def _job_error(exc):
         return Audio8SpaceError("Hugging Face rate limit reached. Retry later.")
     if status in (401, 403, 404) or "repositorynotfound" in type(exc).__name__.lower():
         return Audio8SpaceError("Cannot access your private Audio8 Space. Check hf auth login and the Space permissions.")
-    if isinstance(exc, (ConnectionError, TimeoutError)) or any(
+    if isinstance(exc, (ConnectionError, TimeoutError, OSError)) or any(
         part in type(exc).__name__.lower() for part in ("transport", "connect", "timeout", "network")
     ):
         return Audio8SpaceError("Could not reach the Audio8 Space. Check the network and retry.")
@@ -149,8 +168,9 @@ class Audio8SpaceRun:
     def __exit__(self, *_):
         self._executor.shutdown(wait=True)
         try:
-            if self._client is not None:
-                self._client.close()
+            close = getattr(self._client, "close", None)
+            if close is not None:
+                close()
         finally:
             self._downloads.cleanup()
 
@@ -220,7 +240,10 @@ class Audio8SpaceRun:
             group = self._pending[0].group
             self._condition.wait_for(
                 lambda: sum(item.group == group for item in self._pending) >= self.batch_size,
-                timeout=0.04,
+                # Large chapter batches need time for the clip workers to
+                # resolve their references and read the cache. Keep small
+                # previews responsive while allowing large runs to fill.
+                timeout=min(0.5, 0.04 + 0.004 * (self.batch_size - 1)),
             )
             batch, remaining = [], []
             for item in self._pending:
@@ -257,6 +280,9 @@ class Audio8SpaceRun:
     def _connect(self):
         import httpx
         from gradio_client import Client
+        prefer_ipv4()
+        if self.on_status:
+            self.on_status("Connecting to Hugging Face over IPv4/HTTPS…", False)
         token = self._token or hf_credentials.get_token()
         if not token:
             raise Audio8SpaceError("Open Options > Hugging Face Space to connect your account.")
@@ -264,7 +290,8 @@ class Audio8SpaceRun:
 
         def get(address):
             def request():
-                response = httpx.get(address, headers=headers, timeout=12)
+                response = httpx.get(address, headers=headers, timeout=httpx.Timeout(12, connect=20),
+                                     follow_redirects=True)
                 response.raise_for_status()
                 return response.json()
 
@@ -274,7 +301,8 @@ class Audio8SpaceRun:
 
         def check_health():
             response = httpx.post(f"{url.rstrip('/')}/gradio_api/run/audio8_status",
-                                  headers=headers, json={"data": []}, timeout=12)
+                                  headers=headers, json={"data": []},
+                                  timeout=httpx.Timeout(20, connect=30), follow_redirects=True)
             if response.status_code in TRANSIENT_HTTP_STATUS:
                 response.raise_for_status()
             return response
@@ -333,11 +361,26 @@ class Audio8SpaceRun:
         if self._client is None:
             self._connect()
         # The first batch may have been queued before the Space advertised its limit.
-        return [
-            audio
-            for start in range(0, len(batch), self.batch_size)
-            for audio in self._render_request(batch[start:start + self.batch_size])
-        ]
+        rendered = []
+        for start in range(0, len(batch), self.batch_size):
+            rendered.extend(self._render_request_with_capacity_retry(batch[start:start + self.batch_size]))
+        return rendered
+
+    def _render_request_with_capacity_retry(self, batch):
+        """Split only GPU-capacity failures; connection failures keep retry semantics."""
+        try:
+            return self._render_request(batch)
+        except Audio8SpaceError as error:
+            message = str(error).casefold()
+            capacity = any(part in message for part in ("out of gpu memory", "batch too large", "too many items"))
+            if not capacity or len(batch) <= 1:
+                raise
+            midpoint = max(1, len(batch) // 2)
+            if self.on_status:
+                self.on_status(f"GPU batch was too large; retrying as {midpoint}+{len(batch) - midpoint}…", False)
+            self.cancel.wait(0)
+            return (self._render_request_with_capacity_retry(batch[:midpoint])
+                    + self._render_request_with_capacity_retry(batch[midpoint:]))
 
     def _render_request(self, batch):
         ref_id = self._prepare(batch[0])
@@ -362,6 +405,12 @@ class Audio8SpaceRun:
             raise Audio8SpaceError("The Audio8 Space returned an incomplete or incompatible response.")
         self.gpu_seconds += float(info["gpu_seconds"])
         self.gpu_name = info["gpu"]
+        if self.on_status:
+            message = f"Hugging Face: {len(texts)}/{self.batch_size} segments sent"
+            groups = info.get("gpu_batch_sizes")
+            if isinstance(groups, list) and groups and all(type(size) is int and size > 0 for size in groups):
+                message += f" · GPU batches: {', '.join(map(str, groups))}"
+            self.on_status(message, False)
         root = Path(self._downloads.name).resolve()
         downloaded = Path(path).resolve() if path else None
         if downloaded is not None and not downloaded.is_relative_to(root):

@@ -1,3 +1,4 @@
+import json
 import threading
 from importlib import import_module
 from pathlib import Path
@@ -22,14 +23,14 @@ def test_legacy_plugin_imports_use_the_same_module():
 def test_installed_profile_preserves_existing_paths(tmp_path, monkeypatch, existing):
     from kokoro_hf.installer_support import prepare_installed_profile
 
-    profile = tmp_path / ("KokoroGUI" if existing else "KokoroHF")
+    profile = tmp_path / ("KokoroGUI" if existing else "Narraneer")
     if existing:
         profile.mkdir()
         (profile / "hf-renderer.json").write_text("{}", encoding="utf-8")
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
     monkeypatch.setenv("HF_HOME", str(profile / "huggingface"))
-    monkeypatch.setenv("KOKOROHF_INSTALLED", "0")
+    monkeypatch.setenv("NARRANEER_INSTALLED", "0")
 
     prepare_installed_profile()
 
@@ -41,7 +42,7 @@ def test_installed_profile_preserves_existing_paths(tmp_path, monkeypatch, exist
 def test_windows_profile_permissions_repair_only_denied_managed_folders(tmp_path, monkeypatch):
     from kokoro_hf import windows_profile_access as access
 
-    profile = tmp_path / "KokoroHF"
+    profile = tmp_path / "Narraneer"
     voices = profile / "custom_voices"
     cache = profile / "cache"
     linked = profile / "presets"
@@ -69,7 +70,7 @@ def test_reads_existing_windows_credential(monkeypatch):
     monkeypatch.setattr(hf_credentials, "sys", SimpleNamespace(platform="win32"))
     monkeypatch.setattr(hf_credentials, "_api", lambda: None)
     monkeypatch.setattr(hf_credentials, "_read_token",
-                        lambda _api, target: TOKEN if target == hf_credentials.LEGACY_TARGET else None)
+                        lambda _api, target: TOKEN if target == hf_credentials.LEGACY_TARGETS[-1] else None)
     assert hf_credentials.saved_token() == TOKEN
 
 
@@ -77,7 +78,7 @@ def test_default_renderer_falls_back_to_existing_space():
     def get(url):
         if url.endswith("/whoami-v2"):
             return {"name": "owner"}
-        if url.endswith("/" + hf_setup.SPACE_NAME):
+        if url.endswith(("/" + hf_setup.SPACE_NAME, "/" + hf_setup.PREVIOUS_SPACE_NAME)):
             request = httpx.Request("GET", url)
             raise httpx.HTTPStatusError("missing", request=request, response=httpx.Response(404, request=request))
         assert url.endswith("/" + hf_setup.LEGACY_SPACE_NAME)
@@ -87,6 +88,17 @@ def test_default_renderer_falls_back_to_existing_space():
     assert checked_space(get) == (
         f"owner/{hf_setup.LEGACY_SPACE_NAME}", "https://owner-old-render.hf.space"
     )
+
+
+@pytest.mark.parametrize("exists,expected_stage", [(True, "RUNNING"), (False, "NOT_FOUND")])
+def test_check_connection_is_read_only_and_reports_space_state(monkeypatch, exists, expected_stage):
+    api = Hub(exists=exists)
+    monkeypatch.setattr(hf_setup, "HfApi", lambda **_: api)
+    result = hf_setup.check_connection(TOKEN, "renderer", threading.Event(), lambda _: None)
+    assert result[0:2] == ("owner", "owner/renderer")
+    assert result[2] == expected_stage
+    assert result[3] == ("t4-small" if exists else None)
+    assert not api.created and not api.uploads
 
 
 class Hub:
@@ -157,46 +169,17 @@ def test_reuse_preserves_existing_space(state):
     assert repo == "owner/kokorohf-render" and not api.created and not api.uploads
 
 
-@pytest.mark.parametrize("hardware,folder", [("l4x1", "space"), ("zero-a10g", "zerogpu")])
-def test_sync_updates_only_changed_runtime_files(tmp_path, hardware, folder):
+def test_managed_space_updates_when_worker_changes(state, monkeypatch):
     api = Hub(exists=True)
-    api.runtime.hardware = api.runtime.requested_hardware = hardware
-    source = hf_setup.DEPLOY_DIR / folder
-    for name in hf_setup.WORKER_FILES:
-        (tmp_path / name).write_bytes((source / name).read_bytes())
-    worker = tmp_path / "audio8_worker.py"
-    current = worker.read_bytes()
-    worker.write_bytes(current.replace(b"PROTOCOL = 3", b"PROTOCOL = 2"))
-    info = api.space_info("owner/renderer")
-    info.siblings = [
-        SimpleNamespace(rfilename=file.name, blob_id=hf_setup._git_blob_id(file.read_bytes()))
-        for file in tmp_path.iterdir()
-    ]
-    api.space_info = lambda *_, **__: info
-    api.hf_hub_download = lambda repo, name, **_: tmp_path / name
+    api.runtime.hardware = api.runtime.requested_hardware = "t4-small"
+    state.write_text(json.dumps({"repo": "owner/my-renderer", "worker_fingerprint": "old"}), encoding="utf-8")
+    monkeypatch.setattr(hf_setup, "_worker_fingerprint", lambda _folder: "new")
 
-    cancel = threading.Event()
-    messages = []
-    fingerprint = hf_setup.sync_renderer("owner/renderer", TOKEN, cancel, messages.append, api=api)
-    assert messages and api.uploads[0]["parent_commit"] == "base"
-    operation, = api.uploads[0]["operations"]
-    assert operation.path_in_repo == "audio8_worker.py"
-    assert operation.path_or_fileobj == current.replace(b"\r\n", b"\n")
-
-    sibling = next(item for item in info.siblings if item.rfilename == worker.name)
-    sibling.blob_id = hf_setup._git_blob_id(operation.path_or_fileobj)
-    assert hf_setup.sync_renderer("owner/renderer", TOKEN, cancel, messages.append, api=api) == fingerprint
+    assert hf_setup.provision(TOKEN, "my-renderer", threading.Event(), lambda _: None,
+                              api=api, probe=lambda *_: None) == ("owner", "owner/my-renderer")
     assert len(api.uploads) == 1
-
-    for path, original, replacement in [
-        (worker, b"PROTOCOL = 3", b"PROTOCOL = 999"),
-        (tmp_path / "README.md", b"KokoroHF Render", b"Other Space"),
-    ]:
-        worker.write_bytes(current)
-        path.write_bytes(path.read_bytes().replace(original, replacement))
-        sibling.blob_id = "outdated"
-        assert hf_setup.sync_renderer("owner/renderer", TOKEN, cancel, messages.append, api=api) is None
-        assert len(api.uploads) == 1
+    assert api.uploads[0]["commit_message"].startswith("Update Narraneer")
+    assert hf_setup.load_state()["worker_fingerprint"] == "new"
 
 
 def test_default_requests_zerogpu_at_creation(state):

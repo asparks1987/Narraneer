@@ -90,4 +90,6 @@ def test_audio8_reference_key(isolated_dirs, isolated_audio8_refs):
         key = caching.segment_key(TEXT, config, backend)
     finally:
         engine.worker.stop()
-    assert key == "1f9a892343b0be41d365f7f9cb0d2702c6c13617272bbad0a6ce2c112b732b27"
+    # Audio8's inference revision and sampling/cache settings are part of the
+    # generation fingerprint, so this pin changes when that contract changes.
+    assert key == "799f4c52b8f937f3cf5db4316839a8bff22fa60f39a9db8de6356c7515a2c756"

@@ -18,7 +18,7 @@ shape for any `document.json` written before this rework - see
 Unknown fields round-trip. Every model object has an `extra` dict:
 `document_from_dict` splits each object's dict into the fields the running
 version knows and the rest, and `document_to_dict` merges the rest back at
-the same level, so a `document.json` written by a newer KokoroHF survives a
+the same level, so a `document.json` written by a newer Narraneer survives a
 load and save through an older one with its extra fields intact (the `.tbaw`
 plan's version policy depends on this). `Character.preset_data` is filtered
 through `ALLOWED_PRESET_KEYS` on the way in, and the stripped keys ride in

@@ -11,8 +11,10 @@ every consumer's connect() the same regardless of which field actually
 changed.
 
 State is intentionally flat and mutually exclusive rather than a tagged
-union type - `kind` is a computed discriminator over the three optional
-fields so consumers never have to reconstruct "which one is set" themselves.
+union type - `kind` is a computed discriminator over the optional fields so
+consumers never have to reconstruct "which one is set" themselves. A clip
+selection also keeps an ordered `selected_clip_ids` tuple; the legacy
+`selected_clip_id` remains the primary clip for single-selection consumers.
 """
 from __future__ import annotations
 
@@ -24,7 +26,8 @@ from PySide6.QtCore import QObject, Signal
 class SelectionModel(QObject):
     """Mutators are idempotent (setting the same value twice does not
     re-emit `changed`) and mutually exclusive (selecting one of clip/
-    character/range clears the other two fields)."""
+    character/range clears the other two fields). Multi-selection preserves
+    the first clip as the primary selection."""
 
     changed = Signal()
     # UI4: the clip the transport is currently inside. Separate from, and
@@ -36,6 +39,7 @@ class SelectionModel(QObject):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.selected_clip_id: Optional[str] = None
+        self.selected_clip_ids: tuple[str, ...] = ()
         self.selected_character_id: Optional[str] = None
         self.selected_range: Optional[tuple[int, int]] = None
         self.playing_clip_id: Optional[str] = None
@@ -56,17 +60,43 @@ class SelectionModel(QObject):
 
     def _set(self, clip_id: Optional[str], character_id: Optional[str],
              selected_range: Optional[tuple[int, int]]) -> None:
-        if (clip_id, character_id, selected_range) == (
-            self.selected_clip_id, self.selected_character_id, self.selected_range
+        clip_ids = (clip_id,) if clip_id is not None else ()
+        if (clip_id, clip_ids, character_id, selected_range) == (
+            self.selected_clip_id, self.selected_clip_ids, self.selected_character_id, self.selected_range
         ):
             return
         self.selected_clip_id = clip_id
+        self.selected_clip_ids = clip_ids
         self.selected_character_id = character_id
         self.selected_range = selected_range
         self.changed.emit()
 
     def select_clip(self, clip_id: str) -> None:
         self._set(clip_id, None, None)
+
+    def select_clips(self, clip_ids) -> None:
+        """Select several clips while retaining the first as the primary one."""
+        ids = tuple(dict.fromkeys(str(clip_id) for clip_id in clip_ids if clip_id))
+        if not ids:
+            self.clear()
+            return
+        primary = ids[0]
+        if (self.selected_clip_id, self.selected_clip_ids, self.selected_character_id, self.selected_range) == \
+                (primary, ids, None, None):
+            return
+        self.selected_clip_id = primary
+        self.selected_clip_ids = ids
+        self.selected_character_id = None
+        self.selected_range = None
+        self.changed.emit()
+
+    def toggle_clip(self, clip_id: str) -> None:
+        ids = list(self.selected_clip_ids)
+        if clip_id in ids:
+            ids.remove(clip_id)
+        else:
+            ids.append(clip_id)
+        self.select_clips(ids)
 
     def select_character(self, character_id: str) -> None:
         self._set(None, character_id, None)

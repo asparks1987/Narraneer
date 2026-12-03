@@ -105,6 +105,18 @@ def test_repeated_select_range_with_same_bounds_does_not_reemit():
     assert calls == []
 
 
+def test_clip_multi_selection_keeps_primary_and_supports_toggle():
+    model = SelectionModel()
+    model.select_clips(["clip-1", "clip-2", "clip-1"])
+    assert model.kind == "clip"
+    assert model.selected_clip_id == "clip-1"
+    assert model.selected_clip_ids == ("clip-1", "clip-2")
+
+    model.toggle_clip("clip-1")
+    assert model.selected_clip_ids == ("clip-2",)
+    assert model.selected_clip_id == "clip-2"
+
+
 def test_select_range_with_equal_bounds_raises_value_error():
     model = SelectionModel()
     with pytest.raises(ValueError):

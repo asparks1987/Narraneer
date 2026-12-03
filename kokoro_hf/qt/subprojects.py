@@ -25,6 +25,7 @@ Kept out of app.py, which already sequences the root's Open and Save.
 from __future__ import annotations
 
 import os
+import time
 
 from PySide6.QtWidgets import QMessageBox
 
@@ -449,6 +450,7 @@ class SubprojectsMixin:
     def generate_subproject(self, clip, then=None) -> None:
         """A stale nested clip's play button: open the child, generate its
         stale clips, then render its mixdown (NP2)."""
+        self._book_queue_add(1)
         self._subproject_queue.append((clip, then))
         if len(self._subproject_queue) == 1 and not self.is_busy():
             self._advance_subproject_queue()
@@ -456,6 +458,7 @@ class SubprojectsMixin:
     def generate_stale_subprojects(self, project) -> int:
         """Queues every stale nested clip of `project`'s document."""
         stale = [c for c in project.document.nested_clips() if self.nested_state(c, project) == "stale"]
+        self._book_queue_add(len(stale))
         for clip in stale:
             self._subproject_queue.append((clip, None))
         if stale and not self.is_busy():
@@ -464,13 +467,17 @@ class SubprojectsMixin:
 
     def _advance_subproject_queue(self) -> None:
         if not self._subproject_queue or self.is_busy():
+            if not self._subproject_queue:
+                self._book_queue_finish()
             return
         clip, then = self._subproject_queue[0]
 
         def _finished(ok):
             self._subproject_queue.pop(0)
+            self._book_queue_completed += 1
             if then is not None:
                 then(ok)
+            self._book_queue_progress(1.0, f"Completed chapter {self._book_queue_completed}/{self._book_queue_total}")
             self._advance_subproject_queue()
 
         def _opened(child):
@@ -485,6 +492,7 @@ class SubprojectsMixin:
             nested_stale = [c for c in child.document.nested_clips() if self.nested_state(c, child) == "stale"]
             if nested_stale:
                 # Grandchildren first, then this child again.
+                self._book_queue_add(len(nested_stale))
                 self._subproject_queue[1:1] = [(c, None) for c in nested_stale]
                 self._subproject_queue.append((clip, then))
                 self._subproject_queue.pop(0)
@@ -494,6 +502,36 @@ class SubprojectsMixin:
                 _finished(False)
 
         self.open_child(clip, then=_opened)
+
+    def _book_queue_add(self, count: int) -> None:
+        """Start/extend aggregate timing for a multi-chapter render queue."""
+        count = max(0, int(count))
+        if not count:
+            return
+        if not self._subproject_queue and self._book_queue_started_at is None:
+            self._book_queue_started_at = time.monotonic()
+            self._book_queue_completed = 0
+            self._book_queue_total = 0
+        self._book_queue_total += count
+
+    def _book_queue_progress(self, chapter_fraction: float, detail: str) -> None:
+        total = max(1, int(self._book_queue_total))
+        fraction = max(0.0, min(1.0, (self._book_queue_completed + float(chapter_fraction)) / total))
+        started = self._book_queue_started_at
+        elapsed = max(0.0, time.monotonic() - started) if started is not None else None
+        eta = None
+        if elapsed is not None and fraction > 0.0 and fraction < 1.0:
+            from kokoro_hf.engine.time_utils import format_duration
+            eta = format_duration(elapsed * (1.0 - fraction) / fraction)
+        self.transport_dock.set_progress(fraction * 100.0, detail, elapsed=elapsed, eta=eta)
+
+    def _book_queue_finish(self) -> None:
+        if self._book_queue_started_at is None:
+            return
+        self._book_queue_progress(1.0, f"Completed {self._book_queue_completed}/{self._book_queue_total} chapter(s)")
+        self._book_queue_started_at = None
+        self._book_queue_total = 0
+        self._book_queue_completed = 0
 
     def _after_project_generated(self, project) -> None:
         """A generate finished in `project`: a child with nothing stale left
@@ -718,7 +756,7 @@ class SubprojectsMixin:
     def add_subproject_dialog(self):
         from PySide6.QtWidgets import QFileDialog
 
-        path, _ = QFileDialog.getOpenFileName(self, "Add subproject", "", "KokoroHF project (*.tbaw)")
+        path, _ = QFileDialog.getOpenFileName(self, "Add subproject", "", "Narraneer project (*.tbaw)")
         if path:
             editor = self.editor
             position = None
@@ -756,7 +794,7 @@ class SubprojectsMixin:
     def relink_subproject_dialog(self, clip) -> bool:
         from PySide6.QtWidgets import QFileDialog
 
-        path, _ = QFileDialog.getOpenFileName(self, "Relink subproject", "", "KokoroHF project (*.tbaw)")
+        path, _ = QFileDialog.getOpenFileName(self, "Relink subproject", "", "Narraneer project (*.tbaw)")
         return bool(path) and self.relink_subproject(clip, path)
 
     def _write_child_bundle(self, child, target: str) -> None:
@@ -804,7 +842,7 @@ class SubprojectsMixin:
     def detach_subproject_dialog(self, clip) -> bool:
         from PySide6.QtWidgets import QFileDialog
 
-        path, _ = QFileDialog.getSaveFileName(self, "Detach subproject to", "", "KokoroHF project (*.tbaw)")
+        path, _ = QFileDialog.getSaveFileName(self, "Detach subproject to", "", "Narraneer project (*.tbaw)")
         return bool(path) and self.detach_subproject(clip, path)
 
     def embed_subproject(self, clip) -> bool:

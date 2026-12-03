@@ -26,19 +26,26 @@ from __future__ import annotations
 
 import asyncio
 import os
+import tempfile
 
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QHBoxLayout, QLineEdit,
-    QMessageBox, QPushButton, QWidget,
+    QMessageBox, QPushButton, QWidget, QDoubleSpinBox,
 )
 
 from kokoro_hf.daw import markers as marker_ops
 from kokoro_hf.daw.mixdown import mixdown
 from kokoro_hf.qt import project as project_io
 
-FORMATS = ("wav", "mp3", "flac", "ogg")
+FORMATS = ("wav", "mp3", "flac", "ogg", "m4b")
 BUNDLE_AUDIO_FORMATS = ("wav", "flac")
+DELIVERY_PRESETS = {
+    "Personal listening": {"format": "mp3", "channels": 2, "loudness_match": True},
+    "Lossless archive": {"format": "flac", "channels": 2, "loudness_match": False},
+    "Custom": {},
+}
+MASTERING_PRESETS = {"Off": None, "Spoken-word clarity": "spoken_word"}
 
 
 def _export_target(app):
@@ -54,6 +61,8 @@ def _export_target(app):
 def export_defaults(app) -> dict:
     _document, settings = _export_target(app)
     project = dict(settings.get("export", {})) if isinstance(settings, dict) else {}
+    metadata = dict(settings.get("metadata", {})) if isinstance(settings, dict) else {}
+    mastering = dict(settings.get("mastering", {})) if isinstance(settings, dict) else {}
     return {
         "out_dir": project.get("out_dir", app.settings.get("out_dir", "audio_output")),
         "filename": project.get("filename", app.settings.get("filename", "output")),
@@ -63,6 +72,17 @@ def export_defaults(app) -> dict:
         "channels": 1 if project.get("channels") == 1 else 2,
         "srt_words": bool(project.get("srt_words", False)),
         "cue_sheet": bool(project.get("cue_sheet", False)),
+        "title": str(metadata.get("title", "")),
+        "author": str(metadata.get("author", "")),
+        "artwork": str(metadata.get("artwork", "")),
+        "opening_credits": str(metadata.get("opening_credits", "")),
+        "closing_credits": str(metadata.get("closing_credits", "")),
+        "loudness_match": bool(mastering.get("loudness_match", False)),
+        "mastering_preset": str(mastering.get("preset", "") or "") or "Off",
+        "mastering_strength": float(mastering.get("strength", 0.65) or 0.65),
+        "sample": bool(project.get("sample", False)),
+        "sample_name": str(project.get("sample_name", "listening_sample")),
+        "delivery_preset": str(project.get("delivery_preset", "Custom")),
     }
 
 
@@ -89,6 +109,56 @@ class ExportDialog(QDialog):
         self.filename_edit = QLineEdit(values["filename"])
         form.addRow("Base filename:", self.filename_edit)
 
+        self.title_edit = QLineEdit(values["title"])
+        self.title_edit.setPlaceholderText("Book title")
+        form.addRow("Book title:", self.title_edit)
+        self.author_edit = QLineEdit(values["author"])
+        self.author_edit.setPlaceholderText("Author / narrator")
+        form.addRow("Author:", self.author_edit)
+        artwork_row = QWidget()
+        artwork_layout = QHBoxLayout(artwork_row)
+        artwork_layout.setContentsMargins(0, 0, 0, 0)
+        self.artwork_edit = QLineEdit(values["artwork"])
+        self.artwork_edit.setPlaceholderText("Optional JPG or PNG cover")
+        artwork_browse = QPushButton("...")
+        artwork_browse.clicked.connect(self._browse_artwork)
+        artwork_layout.addWidget(self.artwork_edit, 1)
+        artwork_layout.addWidget(artwork_browse)
+        form.addRow("Cover artwork:", artwork_row)
+        self.opening_credits_edit = QLineEdit(values["opening_credits"])
+        self.opening_credits_edit.setPlaceholderText("Optional spoken opening credits")
+        self.opening_credits_edit.setToolTip("Synthesized with the selected narrator and placed before the audiobook.")
+        form.addRow("Opening credits:", self.opening_credits_edit)
+        self.closing_credits_edit = QLineEdit(values["closing_credits"])
+        self.closing_credits_edit.setPlaceholderText("Optional spoken closing credits")
+        self.closing_credits_edit.setToolTip("Synthesized with the selected narrator and placed after the audiobook.")
+        form.addRow("Closing credits:", self.closing_credits_edit)
+        self.loudness_check = QCheckBox("Match audiobook loudness (−20 dBFS RMS, −1 dB peak ceiling)")
+        self.loudness_check.setChecked(values["loudness_match"])
+        self.loudness_check.setToolTip("Applies conservative gain matching only; dynamics are preserved.")
+        form.addRow("Mastering:", self.loudness_check)
+        self.mastering_combo = QComboBox()
+        self.mastering_combo.addItems(MASTERING_PRESETS)
+        preset_name = values["mastering_preset"] if values["mastering_preset"] in MASTERING_PRESETS else "Off"
+        self.mastering_combo.setCurrentText(preset_name)
+        self.mastering_combo.setToolTip("Optional spoken-word clarity processing before loudness matching.")
+        form.addRow("Voice treatment:", self.mastering_combo)
+        self.mastering_strength = QDoubleSpinBox()
+        self.mastering_strength.setRange(0.0, 1.0)
+        self.mastering_strength.setSingleStep(0.05)
+        self.mastering_strength.setDecimals(2)
+        self.mastering_strength.setValue(values["mastering_strength"])
+        self.mastering_strength.setToolTip("Treatment strength: rumble, compression, and de-essing amount.")
+        form.addRow("Treatment strength:", self.mastering_strength)
+
+        self.delivery_combo = QComboBox()
+        self.delivery_combo.addItems(DELIVERY_PRESETS)
+        preset = values["delivery_preset"] if values["delivery_preset"] in DELIVERY_PRESETS else "Custom"
+        self.delivery_combo.setCurrentText(preset)
+        self.delivery_combo.setToolTip("A starting point for output format, channels, and loudness. You can still edit each field.")
+        self.delivery_combo.currentTextChanged.connect(self._apply_delivery_preset)
+        form.addRow("Delivery preset:", self.delivery_combo)
+
         self.format_combo = QComboBox()
         self.format_combo.addItems(FORMATS)
         self.format_combo.setCurrentText(values["format"] if values["format"] in FORMATS else "wav")
@@ -111,6 +181,16 @@ class ExportDialog(QDialog):
             self.range_combo.addItem("Loop region", loop)
         self.range_combo.setEnabled(self.range_combo.count() > 1)
         form.addRow("Range:", self.range_combo)
+
+        self.sample_check = QCheckBox("Export this range as a listening sample")
+        self.sample_check.setChecked(values["sample"])
+        self.sample_check.setToolTip("Writes a separately named sample file; choose a marker or loop range above.")
+        form.addRow("Delivery:", self.sample_check)
+        self.sample_name_edit = QLineEdit(values["sample_name"])
+        self.sample_name_edit.setPlaceholderText("listening_sample")
+        self.sample_name_edit.setEnabled(values["sample"])
+        self.sample_check.toggled.connect(self.sample_name_edit.setEnabled)
+        form.addRow("Sample filename:", self.sample_name_edit)
 
         self.srt_check = QCheckBox("Also write .srt subtitles")
         self.srt_check.setChecked(values["srt"])
@@ -161,6 +241,12 @@ class ExportDialog(QDialog):
         if d:
             self.out_dir_edit.setText(d)
 
+    def _browse_artwork(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(self, "Select cover artwork", "",
+                                              "Images (*.jpg *.jpeg *.png)")
+        if path:
+            self.artwork_edit.setText(path)
+
     def bundle_values(self) -> dict:
         return {
             "include_generated_audio": self.bundle_audio_check.isChecked(),
@@ -181,7 +267,26 @@ class ExportDialog(QDialog):
             "channels": self.channels_combo.currentData(),
             "srt_words": self.srt_words_check.isChecked(),
             "cue_sheet": self.cue_sheet_check.isChecked(),
+            "title": self.title_edit.text().strip(),
+            "author": self.author_edit.text().strip(),
+            "artwork": self.artwork_edit.text().strip(),
+            "opening_credits": self.opening_credits_edit.text().strip(),
+            "closing_credits": self.closing_credits_edit.text().strip(),
+            "loudness_match": self.loudness_check.isChecked(),
+            "mastering_preset": self.mastering_combo.currentText(),
+            "mastering_strength": self.mastering_strength.value(),
+            "sample": self.sample_check.isChecked(),
+            "sample_name": os.path.basename(self.sample_name_edit.text().strip()) or "listening_sample",
+            "delivery_preset": self.delivery_combo.currentText(),
         }
+
+    def _apply_delivery_preset(self, name: str) -> None:
+        preset = DELIVERY_PRESETS.get(name) or {}
+        if not preset or not hasattr(self, "format_combo"):
+            return
+        self.format_combo.setCurrentText(preset["format"])
+        self.channels_combo.setCurrentIndex(self.channels_combo.findData(preset["channels"]))
+        self.loudness_check.setChecked(bool(preset["loudness_match"]))
 
     def range_s(self):
         """`(start_s, end_s)` or None for the whole project. Not saved with
@@ -199,6 +304,18 @@ def run_export(app, values: dict, parent=None, bundle: dict | None = None, range
     if bundle is not None:
         project_settings["bundle"] = project_io.bundle_options({"bundle": bundle})
         app.schedule_save()
+    project_settings["metadata"] = {
+        "title": str(values.get("title", "")).strip(),
+        "author": str(values.get("author", "")).strip(),
+        "artwork": str(values.get("artwork", "")).strip(),
+        "opening_credits": str(values.get("opening_credits", "")).strip(),
+        "closing_credits": str(values.get("closing_credits", "")).strip(),
+    }
+    project_settings["mastering"] = {
+        "loudness_match": bool(values.get("loudness_match", False)),
+        "preset": MASTERING_PRESETS.get(values.get("mastering_preset", "Off")),
+        "strength": float(values.get("mastering_strength", 0.65)),
+    }
     if not document.clips:
         QMessageBox.information(parent, "Nothing to export",
                                 "This project has no clips yet. Assign characters to text and generate first.")
@@ -226,7 +343,10 @@ def run_export(app, values: dict, parent=None, bundle: dict | None = None, range
     project_settings["export"] = dict(values)
     app.schedule_save()
 
-    out_path = os.path.join(values["out_dir"], f"{values['filename']}.{values['format']}")
+    base_name = values.get("sample_name") if values.get("sample") else values["filename"]
+    base_name = os.path.basename(str(base_name or "listening_sample"))
+    out_path = os.path.join(values["out_dir"], f"{base_name}.{values['format']}")
+    app._last_export_path = out_path
     arrangement = app.build_arrangement()
     sample_rate = app.project_sample_rate()
     # Resolved on the GUI thread (it reads dock state); the export thread
@@ -241,17 +361,68 @@ def run_export(app, values: dict, parent=None, bundle: dict | None = None, range
     app.transport_dock.set_status("Exporting...", "busy")
     app.transport_dock.set_progress(0, "")
 
+    # Resolve the same narrator/config used by the preview on the GUI thread.
+    # The actual synthesis happens on the backend worker below.
+    credit_texts = {
+        "opening": str(values.get("opening_credits", "")).strip(),
+        "closing": str(values.get("closing_credits", "")).strip(),
+    }
+    credit_state = dict(app.settings_dock.get_state())
+    credit_engine = app.engine_settings(app.backend.id)
+    credit_state["lang_code"] = credit_engine.get("lang_code")
+    credit_state["voice"] = credit_engine.get("voice")
+    credit_character = app.active_character()
+    if credit_character is not None:
+        for key in ("voice", "speed", "lang_code"):
+            if credit_character.preset_data.get(key) not in (None, ""):
+                credit_state[key] = credit_character.preset_data[key]
+    credit_config = {
+        **credit_engine,
+        "project_dir": app.project_dir,
+        "volume": credit_state["volume"],
+        "pitch": credit_state["pitch"],
+        "normalize": credit_state["normalize"],
+        "trim_silence": credit_state["trim_silence"],
+        "lexicon": app.settings.get("lexicon", {}),
+    }
+    if app.settings_dock.apply_fx_enabled():
+        credit_config.update(app.fx_dock.project_fx_state())
+
     def _progress(fraction: float, detail: str) -> None:
         app.exportProgress.emit(fraction * 100.0, detail)
 
     async def _run():
-        return await asyncio.to_thread(
-            mixdown, document, out_path, values["format"], sample_rate,
-            values["srt"], values["keep_clip_files"], arrangement, app.backend.id, _progress,
-            lambda clip: post_configs.get(clip.id), values.get("channels", 2), range_s,
-            "word" if values.get("srt_words") else "clip", bool(values.get("cue_sheet")),
-            lambda clip: nested_paths.get(clip.id),
-        )
+        with tempfile.TemporaryDirectory(prefix="narraneer-credits-") as credit_dir:
+            credit_paths = {}
+            for kind, text in credit_texts.items():
+                if not text:
+                    continue
+                app.exportProgress.emit(2.0, f"Generating {kind} spoken credits...")
+                path = os.path.join(credit_dir, f"{kind}.wav")
+                success = await app.backend.engine.generate_preview(
+                    text, credit_state["voice"], credit_state["speed"], path,
+                    credit_config, lang_code=credit_state["lang_code"])
+                if not success:
+                    raise RuntimeError(f"Could not generate {kind} spoken credits.")
+                credit_paths[kind] = path
+            return await asyncio.to_thread(
+                mixdown, document, out_path, values["format"], sample_rate,
+                values["srt"], values["keep_clip_files"], arrangement, app.backend.id, _progress,
+                lambda clip: post_configs.get(clip.id), values.get("channels", 2), range_s,
+                "word" if values.get("srt_words") else "clip", bool(values.get("cue_sheet")),
+                lambda clip: nested_paths.get(clip.id),
+                {"title": (f"{values.get('title', '')} — listening sample" if values.get("sample")
+                           else values.get("title", "")), "author": values.get("author", ""),
+                 "artwork": values.get("artwork", ""),
+                 "opening_credits": credit_texts["opening"],
+                 "closing_credits": credit_texts["closing"]},
+                {"loudness_match": bool(values.get("loudness_match", False)),
+                 "preset": MASTERING_PRESETS.get(values.get("mastering_preset", "Off")),
+                 "strength": float(values.get("mastering_strength", 0.65)),
+                 "target_dbfs": -20.0, "true_peak_dbfs": -1.0},
+                opening_audio=credit_paths.get("opening"),
+                closing_audio=credit_paths.get("closing"),
+            )
 
     def _done(future):
         try:
@@ -263,8 +434,12 @@ def run_export(app, values: dict, parent=None, bundle: dict | None = None, range
                 extras.append(f"{len(result.clip_files)} clip files")
             if result.cue_sheet_path:
                 extras.append("cue sheet")
+            if result.skipped_clip_ids:
+                extras.append(f"{len(result.skipped_clip_ids)} skipped clip(s)")
+            if result.delivery_report and result.delivery_report.get("findings"):
+                extras.append("delivery check: " + "; ".join(result.delivery_report["findings"]))
             suffix = f" (+ {', '.join(extras)})" if extras else ""
-            app.exportFinished.emit(True, f"Exported {result.audio_path}{suffix}")
+            app.exportFinished.emit(True, f"Exported {result.audio_path} · {result.duration_s / 60:.1f} min{suffix}")
         except Exception as e:  # noqa: BLE001 - surfaced to the status line
             app.exportFinished.emit(False, f"Export failed: {e}")
 

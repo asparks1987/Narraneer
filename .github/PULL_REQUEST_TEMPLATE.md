@@ -1,17 +1,11 @@
-## What
+## Changes
 
-<!-- One or two sentences. What changes for a user, or for a developer if it's internal. -->
+<!-- Describe the behavior that changed and why. -->
 
-## Why
+## Verification
 
-<!-- The bug or gap. Link the issue if there is one. -->
+<!-- List the commands or workflows you ran. Include a screenshot for visual changes. -->
 
-## How to check it
+## Packaging impact
 
-<!-- What you ran or clicked. `pytest` output counts; a screenshot for anything visual. -->
-
-## Checklist
-
-- [ ] `pytest` passes locally (the fast suite; CI runs it on Windows and Linux)
-- [ ] New settings are threaded through `_assemble_config` and `tests/gui_qt/test_qt_config_assembly.py`
-- [ ] README's "What's new" (one line) and `docs/changes.html` (full entry) updated if a user can see the change
+<!-- If dependencies changed, record their license and whether they ship in the MSI. -->

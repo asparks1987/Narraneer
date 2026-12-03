@@ -88,8 +88,14 @@ class WelcomeDialog(QDialog):
         self.open_btn.clicked.connect(self._open_selected)
         self.new_btn = QPushButton("New project")
         self.new_btn.clicked.connect(self.new_project)
+        self.practice_btn = QPushButton("Open offline practice book")
+        self.practice_btn.setToolTip("Open an original sample manuscript and render safe offline test audio.")
+        self.practice_btn.clicked.connect(self.open_practice_book)
         self.new_from_text_btn = QPushButton("New from text file...")
         self.new_from_text_btn.clicked.connect(self._new_from_text_dialog)
+        self.review_ebook_btn = QPushButton("Review EPUB/PDF chapters…")
+        self.review_ebook_btn.setToolTip("Choose which book sections become Narraneer chapter subprojects.")
+        self.review_ebook_btn.clicked.connect(self._review_ebook_dialog)
         # NP8: an EPUB (or a PDF with an outline) becomes one subproject per
         # chapter.
         self.per_chapter_check = QCheckBox("One subproject per chapter")
@@ -97,7 +103,19 @@ class WelcomeDialog(QDialog):
         self.per_chapter_check.setToolTip("For an EPUB, or a PDF with a table of contents.")
         self.open_other_btn = QPushButton("Open other...")
         self.open_other_btn.clicked.connect(self.open_other)
-        for widget in (self.open_btn, self.new_btn, self.new_from_text_btn, self.per_chapter_check,
+        right.addWidget(QLabel("<b>Get started</b>"))
+        self.setup_voice_btn = QPushButton("1. Set up a voice")
+        self.setup_voice_btn.setToolTip("Open Voices to record or import a reference and confirm its transcript.")
+        self.setup_voice_btn.clicked.connect(self.setup_voice)
+        self.test_voice_btn = QPushButton("2. Test the voice")
+        self.test_voice_btn.setToolTip("Generate a short preview using the current engine and voice settings.")
+        self.test_voice_btn.clicked.connect(self.test_voice)
+        self.open_editor_btn = QPushButton("3. Open the editor")
+        self.open_editor_btn.clicked.connect(self.open_editor)
+        for widget in (self.setup_voice_btn, self.test_voice_btn, self.open_editor_btn):
+            right.addWidget(widget)
+        right.addSpacing(6)
+        for widget in (self.open_btn, self.new_btn, self.practice_btn, self.new_from_text_btn, self.review_ebook_btn, self.per_chapter_check,
                        self.open_other_btn):
             right.addWidget(widget)
         right.addStretch(1)
@@ -108,6 +126,7 @@ class WelcomeDialog(QDialog):
         self.show_at_startup.toggled.connect(self._on_show_toggled)
         root.addWidget(self.show_at_startup, 0, Qt.AlignmentFlag.AlignLeft)
 
+        self._onboarding = self.app.settings.setdefault("onboarding", {})
         self.reload()
 
     # --- list ------------------------------------------------------------------
@@ -116,6 +135,7 @@ class WelcomeDialog(QDialog):
         """Rebuilds the rows from `settings["recent_projects"]`; the open
         project is listed first and starts selected."""
         self.show_at_startup.setChecked(bool(self.app.settings.get("show_welcome", True)))
+        self._refresh_onboarding()
         self.list.clear()
         current = self.app.project_path
         recent = [p for p in self.app.settings.get("recent_projects", []) if isinstance(p, str)]
@@ -188,6 +208,26 @@ class WelcomeDialog(QDialog):
         self.app._rebuild_recent_menu()
         self.reload()
 
+    def _refresh_onboarding(self) -> None:
+        labels = (
+            ("book", "Import or open a book"),
+            ("voice", "Set up a voice"),
+            ("test", "Test the voice"),
+            ("editor", "Open the editor"),
+        )
+        buttons = (None, self.setup_voice_btn, self.test_voice_btn, self.open_editor_btn)
+        numbers = {"voice": "1", "test": "2", "editor": "3"}
+        for (key, label), button in zip(labels, buttons):
+            if button is not None:
+                prefix = "✓" if self._onboarding.get(key) else numbers[key]
+                button.setText(f"{prefix}. {label}")
+
+    def _mark_onboarding(self, key: str) -> None:
+        if not self._onboarding.get(key):
+            self._onboarding[key] = True
+            self.app.schedule_save()
+        self._refresh_onboarding()
+
     # --- picks -------------------------------------------------------------------
 
     def _open_selected(self) -> None:
@@ -198,6 +238,7 @@ class WelcomeDialog(QDialog):
     def choose(self, path: str) -> None:
         """Open `path`, or just close when it's the project already loaded."""
         self.accept()
+        self._mark_onboarding("book")
         current = self.app.project_path
         if current and os.path.abspath(path) == os.path.abspath(current):
             return
@@ -207,14 +248,69 @@ class WelcomeDialog(QDialog):
         self.accept()
         self.app.new_project()
 
+    def open_practice_book(self) -> None:
+        """Start the original, offline practice manuscript.
+
+        The app creates short Dummy-engine tones locally, so this path is
+        useful for learning the timeline and export workflow without a model,
+        microphone, credentials, or network access.
+        """
+        self._mark_onboarding("book")
+        self.accept()
+        self.app.open_practice_book()
+
+    def setup_voice(self) -> None:
+        self._mark_onboarding("voice")
+        self.accept()
+        self.app._sync_voice_clone_dock()
+        dock = self.app.voice_clone_dock or self.app.mixing_dock
+        if dock is not None:
+            dock.show()
+            dock.raise_()
+
+    def test_voice(self) -> None:
+        self._mark_onboarding("test")
+        self.accept()
+        self.app.preview_conversion()
+
+    def open_editor(self) -> None:
+        self._mark_onboarding("editor")
+        self.accept()
+        if self.app.editor is not None:
+            self.app.editor.setFocus()
+
     def _new_from_text_dialog(self) -> None:
         path, _ = QFileDialog.getOpenFileName(self, "New project from text", filter=TEXT_FILTER)
         if path:
             self.new_from_text(path)
 
     def new_from_text(self, path: str) -> None:
+        self._mark_onboarding("book")
         self.accept()
         self.app.new_from_ebook(path, per_chapter=self.per_chapter_check.isChecked())
+
+    def _review_ebook_dialog(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(self, "Review book chapters", filter="Books (*.epub *.pdf)")
+        if not path:
+            return
+        try:
+            from kokoro_hf.engine.text_extraction import extract_sections
+            sections = extract_sections(path)
+        except Exception as error:  # noqa: BLE001 - user-facing import error
+            from PySide6.QtWidgets import QMessageBox
+            QMessageBox.critical(self, "Import failed", f"Read failed: {error}")
+            return
+        if not sections:
+            from PySide6.QtWidgets import QMessageBox
+            QMessageBox.warning(self, "No chapters found", "Narraneer could not find importable chapters in that file.")
+            return
+        from kokoro_hf.qt.ebook_review import EbookReviewDialog
+        review = EbookReviewDialog(sections, self)
+        if review.exec() != QDialog.DialogCode.Accepted:
+            return
+        self._mark_onboarding("book")
+        self.accept()
+        self.app.new_from_sections(review.selected_sections())
 
     def open_other(self) -> None:
         self.accept()

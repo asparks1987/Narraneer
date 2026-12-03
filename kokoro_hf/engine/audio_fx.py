@@ -1,4 +1,4 @@
-"""Post-processing audio FX chain (pitch, volume, time stretch, Pedalboard FX, normalize, trim)."""
+"""Post-processing audio FX chain (pitch, volume, time stretch, offline effects, normalize, trim)."""
 import logging
 import math
 import os
@@ -6,24 +6,9 @@ import threading
 
 import numpy as np
 import scipy.signal
-from pedalboard import time_stretch as pedalboard_time_stretch
-from pedalboard import (
-    Pedalboard, Reverb, Compressor, HighShelfFilter, LowShelfFilter,
-    Chorus, Distortion, Phaser, Clipping, Gain, Limiter,
-    HighpassFilter, LowpassFilter, LadderFilter, Delay, PitchShift,
-    GSMFullRateCompressor, Bitcrush, Convolution, Chain, Mix
-)
-
 from kokoro_hf.engine.presets import resolve_ir
 
 logger = logging.getLogger(__name__)
-
-# Pedalboard's Convolution (JUCE underneath) scales every impulse response to
-# unit energy and then applies a fixed 0.125 (-18 dB) to the wet signal.
-# The chain undoes the fixed part, so a one-sample IR is the identity at mix
-# 1.0 and any IR's wet signal sits near the dry level. Measured on
-# pedalboard 0.9.23 (the pinned version).
-CONVOLUTION_WET_MAKEUP_DB = 20.0 * math.log10(8.0)
 
 # (name, project_dir) pairs already reported missing, so a clip with a
 # missing IR logs once, not once per segment.
@@ -123,7 +108,7 @@ def clamp_pitch_semitones(pitch_semitones):
     return max(PITCH_SEMITONES_MIN, min(PITCH_SEMITONES_MAX, pitch_semitones))
 
 
-def _convolution_stage(config):
+def _apply_convolution(audio, sr, config):
     """The convolution reverb for `config` (grill Q31), or None when there's
     nothing to add: no `convolution_ir`, a mix of 0, or a name that resolves
     to no file (a logged warning, never an exception). The IR is looked up
@@ -150,15 +135,15 @@ def _convolution_stage(config):
     if loaded is None:
         return None
     impulse, ir_rate = loaded
-    try:
-        convolution = Convolution(impulse, 1.0, ir_rate)
-    except Exception as e:  # noqa: BLE001
-        logger.warning("Impulse response %r couldn't be loaded (%s); convolution reverb skipped", name, e)
+    if impulse.ndim > 1:
+        impulse = impulse.mean(axis=0)
+    if ir_rate != sr:
+        impulse = scipy.signal.resample(impulse, max(1, round(len(impulse) * sr / ir_rate)))
+    energy = np.linalg.norm(impulse)
+    if energy <= 0:
         return None
-    wet = Chain([convolution, Gain(gain_db=CONVOLUTION_WET_MAKEUP_DB + 20.0 * math.log10(mix))])
-    if mix >= 1.0:
-        return wet
-    return Mix([Gain(gain_db=20.0 * math.log10(1.0 - mix)), wet])
+    wet = scipy.signal.fftconvolve(audio, impulse / energy)[: len(audio)]
+    return audio * (1.0 - mix) + wet * mix
 
 
 def clamp_time_stretch(factor):
@@ -173,10 +158,119 @@ def clamp_time_stretch(factor):
     return max(TIME_STRETCH_MIN, min(TIME_STRETCH_MAX, factor))
 
 
+def _db(amount):
+    return 10.0 ** (amount / 20.0)
+
+
+def _filter(audio, sr, cutoff, mode):
+    cutoff = np.clip(cutoff, 1.0, sr * 0.49)
+    sos = scipy.signal.butter(2, cutoff, btype=mode, fs=sr, output="sos")
+    return scipy.signal.sosfilt(sos, audio)
+
+
+def _echo(audio, sr, seconds, feedback):
+    delay = max(1, round(seconds * sr))
+    echo = np.zeros_like(audio)
+    feedback = np.clip(feedback, -0.97, 0.97)
+    for start in range(delay, len(audio), delay):
+        end = min(start + delay, len(audio))
+        echo[start:end] = audio[start - delay:end - delay] + feedback * echo[start - delay:end - delay]
+    return echo
+
+
+def _modulated_delay(audio, sr, rate, depth, seconds):
+    samples = np.arange(len(audio), dtype=float)
+    period = np.sin(2 * np.pi * rate * samples / sr)
+    offsets = sr * seconds * (1 + depth * period)
+    return np.interp(samples - offsets, samples, audio, left=0)
+
+
+def _compress(audio, sr, threshold, ratio, attack, release):
+    target = np.maximum(0.0, 20 * np.log10(np.maximum(np.abs(audio), 1e-9)) - threshold)
+    target *= 1 - 1 / max(1.0, ratio)
+    # Smooth gain reduction with different time constants on rising and falling levels.
+    coefficients = np.exp(-1 / np.maximum(1.0, sr * np.array([attack, release]) / 1000))
+    reduction = np.empty_like(target)
+    previous = 0.0
+    for index, level in enumerate(target):
+        coefficient = coefficients[int(level < previous)]
+        previous = coefficient * previous + (1 - coefficient) * level
+        reduction[index] = previous
+    return audio * _db(-reduction)
+
+
+def _apply_effects(audio, sr, config):
+    def value(key, default):
+        return config.get(key, default)
+
+    if config.get("distortion_enabled"):
+        audio = np.tanh(audio * _db(value("distortion_drive", 25.0)))
+    for effect, delay, direction in (("chorus", 0.012, 1), ("phaser", 0.0012, -1)):
+        if config.get(f"{effect}_enabled"):
+            wet = _modulated_delay(audio, sr, value(f"{effect}_rate", 1.0), value(f"{effect}_depth", 0.5), delay)
+            mix = value(f"{effect}_mix", 0.5)
+            audio = (1 - mix) * audio + direction * mix * wet
+    if config.get("clipping_enabled"):
+        threshold = _db(value("clipping_thresh", -6.0))
+        audio = np.clip(audio, -threshold, threshold)
+    if config.get("bitcrush_enabled"):
+        steps = 2 ** max(1.0, value("bitcrush_depth", 8.0) - 1.0)
+        audio = np.round(audio * steps) / steps
+    if config.get("gsm_enabled"):
+        from io import BytesIO
+        import soundfile as sf
+
+        gsm = BytesIO()
+        narrow = scipy.signal.resample(audio, max(1, round(len(audio) * 8000 / sr)))
+        sf.write(gsm, narrow, 8000, format="WAV", subtype="GSM610")
+        gsm.seek(0)
+        decoded, _ = sf.read(gsm, dtype="float32")
+        audio = scipy.signal.resample(decoded[:len(narrow)], len(audio))
+
+    for name, cutoff in (("highpass", 50.0), ("lowpass", 10000.0)):
+        if config.get(f"{name}_enabled"):
+            audio = _filter(audio, sr, value(f"{name}_freq", cutoff), name)
+    for name, cutoff, mode in (("eq_bass", 250, "lowpass"), ("eq_treble", 4000, "highpass")):
+        amount = value(name, 0.0)
+        if amount:
+            audio = audio + (_db(amount) - 1.0) * _filter(audio, sr, cutoff, mode)
+
+    semitones = value("pitch_shift_semitones", 0.0)
+    if config.get("pitch_shift_enabled") and semitones:
+        from librosa.effects import pitch_shift
+
+        audio = pitch_shift(np.asarray(audio, dtype=np.float32), sr=sr, n_steps=semitones)
+    if config.get("delay_enabled"):
+        mix = value("delay_mix", 0.5)
+        wet = _echo(audio, sr, value("delay_time", 0.5), value("delay_feedback", 0.0))
+        audio = (1 - mix) * audio + mix * wet
+    if config.get("reverb_enabled"):
+        room = value("reverb_room_size", 0.5)
+        damping = value("reverb_damping", 0.5)
+        wet = sum(_echo(audio, sr, delay * (0.5 + room), 0.3 + room * 0.45)
+                  for delay in (0.029, 0.037, 0.041, 0.053)) / 4
+        wet = _filter(wet, sr, 9500 - 7500 * damping, "lowpass")
+        audio = value("reverb_dry_level", 1.0) * audio + value("reverb_wet_level", 0.3) * wet
+    convolved = _apply_convolution(audio, sr, config)
+    if convolved is not None:
+        audio = convolved
+
+    if config.get("comp_enabled"):
+        audio = _compress(audio, sr, value("comp_threshold", -20), value("comp_ratio", 4),
+                          value("comp_attack", 1.0), value("comp_release", 100.0))
+    if config.get("limiter_enabled"):
+        threshold = value("limiter_threshold", -1.0)
+        audio = _compress(audio, sr, threshold, 1000, 0.0, value("limiter_release", 100.0))
+        audio = np.clip(audio, -_db(threshold), _db(threshold))
+    if config.get("gain_enabled"):
+        audio = audio * _db(value("gain_db", 0.0))
+    return audio
+
+
 def process_audio(audio, sr, config):
     """The post-processing stage, in the order the numbered comments below
     run: trim silence, volume, pitch (resample), time stretch, the
-    Pedalboard FX chain, normalize. Reads only `config`, never engine state, so it runs equally
+    offline effects chain, normalize. Reads only `config`, never engine state, so it runs equally
     well inside `process_chunk_task` (the whole-document path) and at read
     time from `kokoro_hf.audio.post.render` (clip playback/export, where FX
     are applied on top of the raw segment file every time the settings
@@ -212,120 +306,18 @@ def process_audio(audio, sr, config):
     stretch = clamp_time_stretch(config.get('time_stretch', 1.0))
     if stretch != 1.0 and len(audio):
         try:
-            stretched = pedalboard_time_stretch(np.asarray(audio, dtype=np.float32), sr, stretch)
+            from librosa.effects import time_stretch
+
+            stretched = time_stretch(np.asarray(audio, dtype=np.float32), rate=stretch)
             audio = np.asarray(stretched, dtype=np.float32).reshape(-1)
         except Exception as e:
             print(f"Time stretch failed: {e}")
 
-    # 5. Pedalboard FX
-    fx_chain = []
-
-    if config.get('apply_fx', True):
-        # --- Guitar / Modulation ---
-        if config.get('distortion_enabled', False):
-            drive = config.get('distortion_drive', 25.0)
-            fx_chain.append(Distortion(drive_db=drive))
-
-        if config.get('chorus_enabled', False):
-            fx_chain.append(Chorus(
-                rate_hz=config.get('chorus_rate', 1.0),
-                depth=config.get('chorus_depth', 0.25),
-                mix=config.get('chorus_mix', 0.5)
-            ))
-
-        if config.get('phaser_enabled', False):
-            fx_chain.append(Phaser(
-                rate_hz=config.get('phaser_rate', 1.0),
-                depth=config.get('phaser_depth', 0.5),
-                mix=config.get('phaser_mix', 0.5)
-            ))
-
-        if config.get('clipping_enabled', False):
-            fx_chain.append(Clipping(threshold_db=config.get('clipping_thresh', -6.0)))
-
-        if config.get('bitcrush_enabled', False):
-            fx_chain.append(Bitcrush(bit_depth=config.get('bitcrush_depth', 8.0)))
-
-        if config.get('gsm_enabled', False):
-            fx_chain.append(GSMFullRateCompressor())
-
-        # --- Filters / EQ ---
-        # HighPass
-        if config.get('highpass_enabled', False):
-            fx_chain.append(HighpassFilter(cutoff_frequency_hz=config.get('highpass_freq', 50.0)))
-
-        # LowPass
-        if config.get('lowpass_enabled', False):
-            fx_chain.append(LowpassFilter(cutoff_frequency_hz=config.get('lowpass_freq', 10000.0)))
-
-        # Shelves (Bass/Treble) - Simple EQ
-        bass_db = config.get('eq_bass', 0.0)
-        if bass_db != 0.0:
-            fx_chain.append(LowShelfFilter(cutoff_frequency_hz=250, gain_db=bass_db))
-
-        treble_db = config.get('eq_treble', 0.0)
-        if treble_db != 0.0:
-            fx_chain.append(HighShelfFilter(cutoff_frequency_hz=4000, gain_db=treble_db))
-
-        # --- Spatial / Time ---
-        if config.get('pitch_shift_enabled', False):
-            # High quality pitch shifting without duration change
-            semitones = config.get('pitch_shift_semitones', 0.0)
-            if semitones != 0:
-                fx_chain.append(PitchShift(semitones=semitones))
-
-        if config.get('delay_enabled', False):
-            fx_chain.append(Delay(
-                delay_seconds=config.get('delay_time', 0.5),
-                feedback=config.get('delay_feedback', 0.0),
-                mix=config.get('delay_mix', 0.5)
-            ))
-
-        if config.get('reverb_enabled', False):
-            fx_chain.append(Reverb(
-                room_size=config.get('reverb_room_size', 0.5),
-                damping=config.get('reverb_damping', 0.5),
-                wet_level=config.get('reverb_wet_level', 0.3),
-                dry_level=config.get('reverb_dry_level', 1.0),
-                width=config.get('reverb_width', 1.0)
-            ))
-
-        # Convolution reverb goes after the algorithmic reverb and before
-        # the dynamics, so the compressor and limiter see its tail.
-        convolution = _convolution_stage(config)
-        if convolution is not None:
-            fx_chain.append(convolution)
-
-        # --- Dynamics ---
-        if config.get('comp_enabled', False):
-            fx_chain.append(Compressor(
-                threshold_db=config.get('comp_threshold', -20),
-                ratio=config.get('comp_ratio', 4),
-                attack_ms=config.get('comp_attack', 1.0),
-                release_ms=config.get('comp_release', 100.0)
-            ))
-
-        if config.get('limiter_enabled', False):
-            fx_chain.append(Limiter(
-                threshold_db=config.get('limiter_threshold', -1.0),
-                release_ms=config.get('limiter_release', 100.0)
-            ))
-
-        if config.get('gain_enabled', False):
-            db = config.get('gain_db', 0.0)
-            if db != 0.0:
-                fx_chain.append(Gain(gain_db=db))
-
-    if fx_chain:
-        try:
-            board = Pedalboard(fx_chain)
-            # Pedalboard expects float32
-            audio = board(audio, sr)
-        except Exception as e:
-            print(f"Pedalboard FX failed: {e}")
+    if config.get("apply_fx", True) and len(audio):
+        audio = _apply_effects(audio, sr, config)
 
     # 6. Normalization
-    if config.get('normalize', False):
+    if config.get('normalize', False) and len(audio):
         peak = np.max(np.abs(audio))
         if peak > 0:
             target_peak = 0.98

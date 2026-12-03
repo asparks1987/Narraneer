@@ -8,16 +8,24 @@ Narraneer is an open-source audiobook studio focused on Audio8 voice cloning. Im
 
 1. Install the latest Windows x64 release.
 2. Import an EPUB, PDF, or text script and begin with one chapter.
-3. Open **Voices**, save a clear WAV reference, and enter the exact transcript spoken in that recording. Use only voices you own or have permission to clone. Cloud references must be 30 seconds or shorter.
+3. Open **Voices**, optionally use **Trim…** or the previewable **Clean up…** tool to prepare a clear reference, then save it and enter the exact transcript spoken in that recording. The original recording is preserved. Use only voices you own or have permission to clone. Cloud references must be 30 seconds or shorter.
 4. Create or select a character, choose **Audio8 TTS**, and assign the saved reference.
 5. Preview a few lines, adjust the Audio8 sampling settings if needed, then generate the remaining clips.
-6. Use **File → Export** to create WAV, MP3, FLAC, or Ogg audio.
+6. Use **File → Export** to create WAV, MP3, FLAC, Ogg, or chaptered M4B audio. M4B export requires FFmpeg on PATH.
+
+Want to explore the interface first? Choose **File → Welcome… → Open offline practice book**. Narraneer creates a small original manuscript and deterministic Dummy-engine test audio locally, without downloading a model or connecting to Hugging Face.
+
+Long clip batches are resumable: if Narraneer closes or a render fails, reopen the project and it will offer to resume matching unfinished clips without repeating completed audio.
+
+Voice references can be moved between Narraneer profiles with **Voices → Export bundle…** and **Import bundle…**. Bundles contain only the WAV, transcript, and an integrity manifest; they never include Hugging Face tokens or project credentials.
+
+When an Audio8 reference is replaced, Narraneer preserves its prior WAV and transcript as a stable version. In **Edit → Characters…**, choose a saved voice version to pin the book to that recording; leave **(current)** selected to follow future replacements.
 
 ## Rendering options
 
 ### Local CPU or NVIDIA CUDA
 
-Narraneer includes the CPU runtime. On Windows, the installer can download the optional NVIDIA CUDA/cuDNN runtime when a compatible driver is detected. Review the NVIDIA terms and accept the download during setup, or later choose **Options → Device → Set up NVIDIA GPU**. Restart Narraneer after setup, then choose **CUDA** under **Options → Device** and choose **Local** as Audio8’s render location.
+Narraneer includes the CPU runtime. On Windows, choose **Options → Set up NVIDIA GPU** from the installed app or a `run.bat` launch. Review the NVIDIA terms and accept the download. Restart Narraneer after setup, then choose **CUDA** under **Options → Device** and choose **Local** as Audio8’s render location.
 
 If CUDA is unavailable, Narraneer continues to work on CPU. The application does not bundle NVIDIA’s runtime by default because it is hardware- and license-dependent.
 
@@ -31,13 +39,19 @@ The bundled Space application is in [`deploy/space`](deploy/space/README.md). It
 Settings → Variables and secrets → NARRANEER_MAX_BATCH=256
 ```
 
-Set **Space Batch Size** in Narraneer to the value you want; the desktop uses the lower of its setting and the limit advertised by the running Space. Larger batches use more VRAM and may need to be reduced if the selected hardware runs out of memory. ZeroGPU uses its separate 16-segment limit.
+**Space Batch Size** now defaults to 128 in the desktop and browser studio. The desktop uses the lower of its setting and the limit advertised by the running Space. The dedicated worker splits batches when VRAM is full; ZeroGPU keeps its separate 16-segment limit.
 
 The desktop no longer silently overwrites an existing Space during normal connection or rendering. Update the Space deliberately from the `deploy/space` subproject when you want to publish a reviewed worker change.
 
+Narraneer applies an IPv4-first policy to Hugging Face and Gradio connections and retries transient DNS, connection, timeout, and server errors with backoff. Hugging Face model downloads use the normal HTTPS Hub transport instead of the optional Xet transfer path, which avoids a common source of intermittent connectivity failures on Windows networks. A failed cloud job is reported only after the retry window is exhausted; it can still be cancelled from the progress panel.
+
 ## Run from source
 
-Use Python 3.12. Install the PyTorch build appropriate for your operating system and GPU from the [PyTorch installation guide](https://pytorch.org/get-started/locally/), then run:
+On Windows, install Python 3.12 x64 with the `py` launcher, then run `run.bat`. The first run creates a virtual environment and installs the dependencies, including CPU PyTorch. Each launch runs your current source files directly, so you can close and relaunch after editing without rebuilding the MSI.
+
+The test environment lives in `%LOCALAPPDATA%\NarraneerDev`. **Options → Set up NVIDIA GPU** downloads CUDA into the test environment’s `venv` folder. Delete that folder to rebuild the dependencies on the next launch while keeping your test settings and voices. Delete the whole `NarraneerDev` folder to also reset its test profile and caches. Save any test projects you want to keep outside that folder.
+
+For manual setup, use Python 3.12. Install PyTorch and torchaudio for your platform and GPU using the [PyTorch installation guide](https://pytorch.org/get-started/locally/), then run:
 
 ```powershell
 python -m pip install -r requirements.txt
@@ -51,6 +65,10 @@ python -m pip install -r requirements-legacy.txt
 ```
 
 Narraneer projects, saved voices, settings, and existing connected Spaces remain compatible with the former KokoroHF application where the corresponding engine is installed.
+
+## Development roadmap
+
+See the [audiobook production roadmap](docs/AUDIOBOOK_ROADMAP.md) for all 50 improvements, current progress, and acceptance checks.
 
 ## Build and release
 

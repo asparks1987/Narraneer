@@ -103,6 +103,9 @@ function Add-PayloadDirectory {
         # Torch includes a >2 GiB oneDNN static library for compiling C++
         # extensions. The installed editor uses the prebuilt runtime DLLs.
         if ($relative.StartsWith('runtime\') -and $file.Extension -in @('.lib', '.pdb')) { continue }
+        # Only runtime modules used by the Widgets/Multimedia editor ship.
+        if ($relative.StartsWith('runtime\Lib\site-packages\PySide6\') -and
+            $file.Name -match '^(?:Qt6|Qt)(?:Charts|Coap|DataVisualization|Graphs|Grpc|HttpServer|Lottie|Mqtt|NetworkAuth|Quick3D|QuickTimeline|VirtualKeyboard|Wayland)' ) { continue }
         if ($file.FullName.Length -gt 255) {
             throw "WiX cannot compress this path. Set -OutputDirectory to a shorter path. File: $relative"
         }
@@ -120,14 +123,14 @@ function Add-PayloadDirectory {
             # Windows Installer owns and removes both all-users shortcuts.
             foreach ($destination in @('DesktopFolder', 'ProgramMenuFolder')) {
                 $Writer.WriteStartElement('Shortcut')
-                $Writer.WriteAttributeString('Id', "KokoroHF_$destination")
+                $Writer.WriteAttributeString('Id', "Narraneer_$destination")
                 $Writer.WriteAttributeString('Directory', $destination)
-                $Writer.WriteAttributeString('Name', 'KokoroHF')
+                $Writer.WriteAttributeString('Name', 'Narraneer')
                 $Writer.WriteAttributeString('Description', 'Text-based audiobook editor')
                 $Writer.WriteAttributeString('Advertise', 'yes')
                 $Writer.WriteAttributeString('Arguments', '-E -s -B "[INSTALLFOLDER]app\main.py" --installed')
                 $Writer.WriteAttributeString('WorkingDirectory', 'INSTALLFOLDER')
-                $Writer.WriteAttributeString('Icon', 'KokoroHF.exe')
+                $Writer.WriteAttributeString('Icon', 'Narraneer.exe')
                 $Writer.WriteEndElement()
             }
         }
@@ -140,6 +143,8 @@ function Add-PayloadDirectory {
         if ($child.Name -eq '__pycache__' -or $relative -eq 'runtime\Scripts') { continue }
         # The prebuilt inference runtime does not compile PyTorch extensions.
         if ($relative -eq 'runtime\Lib\site-packages\torch\include') { continue }
+        # The desktop app does not load QML. Avoid shipping unrelated Qt add-ons and their licenses.
+        if ($relative -eq 'runtime\Lib\site-packages\PySide6\qml') { continue }
         $Writer.WriteStartElement('Directory')
         $Writer.WriteAttributeString('Id', (Get-PathId 'Directory' $relative))
         $Writer.WriteAttributeString('Name', $child.Name)
@@ -156,7 +161,9 @@ $python = Join-Path $pythonRoot 'python.exe'
 if (-not (Test-Path -LiteralPath $python)) { throw 'The runtime archive did not contain python.exe.' }
 
 if (-not $VcRuntimeDirectory) { $VcRuntimeDirectory = Get-VcRuntimeDirectory }
-foreach ($dll in (Get-ChildItem -LiteralPath $VcRuntimeDirectory -File | Where-Object Name -Match '^(msvcp140.*|vcruntime140.*|concrt140)\.dll$')) {
+$allowedVcRuntime = @('msvcp140.dll', 'msvcp140_1.dll', 'msvcp140_2.dll', 'msvcp140_atomic_wait.dll',
+    'msvcp140_codecvt_ids.dll', 'vcruntime140.dll', 'vcruntime140_1.dll', 'vcruntime140_threads.dll', 'concrt140.dll')
+foreach ($dll in (Get-ChildItem -LiteralPath $VcRuntimeDirectory -File | Where-Object Name -In $allowedVcRuntime)) {
     if ((Get-AuthenticodeSignature -LiteralPath $dll.FullName).Status -ne 'Valid') {
         throw "The app-local runtime DLL failed signature verification: $($dll.Name)"
     }
@@ -184,6 +191,7 @@ foreach ($source in (Get-ChildItem -LiteralPath $packageDirectory -Recurse -File
 }
 [IO.File]::WriteAllText((Join-Path $app 'kokoro_hf\_build_version.py'), "APP_VERSION = '$Version'" + [Environment]::NewLine)
 Copy-Item -LiteralPath (Join-Path $pack 'THIRD-PARTY.md'), $requirements -Destination $app
+Copy-Item -LiteralPath (Join-Path $pack 'third-party-licenses') -Destination $app -Recurse
 Invoke-Checked $python @('-E', '-s', '-B', (Join-Path $app 'main.py'), '--self-test')
 
 $toolDirectory = Join-Path $cache 'wix-5.0.2'
@@ -224,11 +232,11 @@ try {
     } finally {
         $writer.Dispose()
     }
-    $name = "KokoroHF-$Version-win-x64.msi"
+    $name = "Narraneer-$Version-win-x64.msi"
     $msi = Join-Path $build $name
     Invoke-Checked $wix @('build', '-arch', 'x64', '-ext', 'WixToolset.UI.wixext',
         '-d', "Version=$Version", '-d', "Stage=$stage", '-d', "LicenseRtf=$(Join-Path $pack 'License.rtf')",
-        '-o', $msi, (Join-Path $pack 'KokoroHF.wxs'), $fragment)
+        '-o', $msi, (Join-Path $pack 'Narraneer.wxs'), $fragment)
 } finally {
     $env:DOTNET_ROLL_FORWARD = $previousRollForward
     Pop-Location

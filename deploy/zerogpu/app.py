@@ -36,7 +36,7 @@ def render(text, voice, speed):
     return (RATE, pcm), words
 
 
-with gr.Blocks(title="KokoroHF render", delete_cache=(60, 1800), analytics_enabled=False) as demo:
+with gr.Blocks(title="Narraneer render", delete_cache=(60, 1800), analytics_enabled=False) as demo:
     with gr.Tab("Kokoro"):
         clip_text = gr.Textbox(label="Clip text")
         voice = gr.Dropdown(voices, value="af_heart", label="Voice")

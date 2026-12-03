@@ -57,7 +57,22 @@ def test_export_dialog_reads_back_sanitized_values(qt_app):
     values = dialog.values()
 
     assert values == {"out_dir": "out", "filename": "evil", "format": "flac", "srt": True, "keep_clip_files": True,
-                      "channels": 2, "srt_words": False, "cue_sheet": False}
+                      "channels": 2, "srt_words": False, "cue_sheet": False,
+                  "title": "", "author": "", "artwork": "", "opening_credits": "", "closing_credits": "",
+                  "loudness_match": False,
+                              "mastering_preset": "Off", "mastering_strength": 0.65,
+                      "sample": False, "sample_name": "listening_sample",
+                      "delivery_preset": "Custom"}
+
+
+def test_export_delivery_preset_sets_editable_starting_values(qt_app):
+    dialog = ExportDialog(qt_app)
+    dialog.delivery_combo.setCurrentText("Personal listening")
+
+    assert dialog.format_combo.currentText() == "mp3"
+    assert dialog.channels_combo.currentData() == 2
+    assert dialog.loudness_check.isChecked() is True
+    assert dialog.values()["delivery_preset"] == "Personal listening"
 
 
 def test_run_export_refuses_without_clips(qt_app, monkeypatch):

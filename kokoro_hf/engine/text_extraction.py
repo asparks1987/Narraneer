@@ -1,25 +1,14 @@
-"""Text extraction from source files (.txt/.pdf/.epub), multi-speaker script
-parsing, and long-text splitting into synthesis-sized chunks.
-
-`extract_text_from_file` reads `pypdf.PdfReader`/`epub.read_epub` qualified,
-at call time, so tests can monkeypatch them on those modules (e.g.
-`monkeypatch.setattr(text_extraction.pypdf, "PdfReader", FakeReader)`).
-"""
+"""Extract ebook text and split multi-speaker scripts into renderable chunks."""
 import os
+import posixpath
 import re
 from typing import NamedTuple, Optional
+from urllib.parse import unquote, urlsplit
+from xml.etree import ElementTree
+from zipfile import ZipFile
 
-from bs4 import BeautifulSoup
-
-import warnings
-
-import ebooklib
 import pypdf
-from ebooklib import epub
-
-# ebooklib warns on every EPUB it opens.
-warnings.filterwarnings("ignore", category=UserWarning, module="ebooklib")
-warnings.filterwarnings("ignore", category=FutureWarning, module="ebooklib")
+from bs4 import BeautifulSoup
 
 # Same tag syntax `TextExtractionMixin.parse_multispeaker_text` matches -
 # duplicated here deliberately rather than shared/refactored out of that
@@ -31,6 +20,14 @@ _SPEAKER_FX_TAG_PATTERN = r"\[([^\]\n]{1,100})\]:\s*"
 # strips it so it's never spoken. Not a speaker tag (no trailing colon).
 PAUSE_MARKER_PATTERN = r"\[pause:(\d+(?:\.\d+)?)\]"
 _MARKUP = re.compile(f"{_SPEAKER_FX_TAG_PATTERN}|{PAUSE_MARKER_PATTERN}")
+
+
+def suggest_include_section(title: str, text: str) -> bool:
+    """Suggest excluding common navigation and front/back matter sections."""
+    value = f"{title} {text[:500]}".casefold()
+    excluded = ("table of contents", "contents", "navigation", "copyright", "also by",
+                "preview", "sample chapter", "endnotes", "notes", "acknowledgments")
+    return not any(term in value for term in excluded)
 
 
 def strip_markup(text: str, with_origin: bool = False):
@@ -108,27 +105,56 @@ def find_character_fx_spans(text: str) -> list:
     return spans
 
 
+def _epub_path(directory, href):
+    url = urlsplit(href)
+    if url.scheme or url.netloc:
+        return None
+    path = posixpath.normpath(posixpath.join(directory, unquote(url.path)))
+    if path.startswith(("/", "../")) or path in (".", ".."):
+        return None
+    return path
+
+
 def _epub_sections(fpath: str) -> list:
-    """One `(title, text)` per EPUB spine document with text, in reading
-    order; the title is the document's first `<h1>`/`<h2>`, else
-    "Chapter N"."""
-    book = epub.read_epub(fpath, options={'ignore_ncx': True})
-    documents = [item for item in book.get_items() if item.get_type() == ebooklib.ITEM_DOCUMENT]
-    spine = [entry[0] if isinstance(entry, (tuple, list)) else entry for entry in (getattr(book, "spine", None) or [])]
-    if spine:
-        by_id = {getattr(item, "id", None) or item.get_id(): item for item in documents}
-        ordered = [by_id[i] for i in spine if i in by_id]
-        ordered += [item for item in documents if item not in ordered]
-        documents = ordered
+    """Extract eligible documents in EPUB spine order, then other manifest text."""
     sections = []
-    for item in documents:
-        soup = BeautifulSoup(item.get_content(), 'html.parser')
-        heading = soup.find(["h1", "h2"])
-        text = soup.get_text(separator='\n\n').strip()
-        if not text:
-            continue
-        title = heading.get_text(" ", strip=True) if heading is not None else ""
-        sections.append((title or f"Chapter {len(sections) + 1}", text))
+    with ZipFile(fpath) as book:
+        def read(name):
+            member = book.getinfo(name)
+            if member.file_size > 32 * 1024 * 1024:
+                raise ValueError(f"EPUB document is too large ({name}).")
+            return book.read(member)
+
+        container = ElementTree.fromstring(read("META-INF/container.xml"))
+        rootfile = container.find(".//{*}rootfile")
+        package_path = _epub_path("", rootfile.get("full-path", "")) if rootfile is not None else None
+        if not package_path:
+            raise ValueError("The EPUB is missing its package manifest.")
+        package = ElementTree.fromstring(read(package_path))
+        directory = posixpath.dirname(package_path)
+        documents = {}
+        for item in package.findall("./{*}manifest/{*}item"):
+            if item.get("media-type") not in ("application/xhtml+xml", "text/html"):
+                continue
+            if "nav" in item.get("properties", "").split():
+                continue
+            path = _epub_path(directory, item.get("href", ""))
+            if path and item.get("id"):
+                documents[item.get("id")] = path
+        order = [item.get("idref") for item in package.findall("./{*}spine/{*}itemref")]
+        for item_id in dict.fromkeys([*order, *documents]):
+            path = documents.get(item_id)
+            if path is None:
+                continue
+            soup = BeautifulSoup(read(path), "html.parser")
+            body = soup.body or soup
+            for element in body.find_all(["script", "style"]):
+                element.decompose()
+            heading = body.find(["h1", "h2"])
+            text = body.get_text(separator="\n\n", strip=True)
+            title = heading.get_text(" ", strip=True) if heading is not None else ""
+            if text:
+                sections.append((title or f"Chapter {len(sections) + 1}", text))
     return sections
 
 
@@ -197,11 +223,7 @@ def extract_text_from_file(fpath):
                 text_data += extracted + "\n\n"
 
     elif lower_path.endswith(".epub"):
-        book = epub.read_epub(fpath, options={'ignore_ncx': True})
-        for item in book.get_items():
-            if item.get_type() == ebooklib.ITEM_DOCUMENT:
-                soup = BeautifulSoup(item.get_content(), 'html.parser')
-                text_data += soup.get_text(separator='\n\n') + "\n\n"
+        text_data = "\n\n".join(text for _, text in _epub_sections(fpath))
     else:
         # Assume text based
         with open(fpath, "r", encoding="utf-8") as f:

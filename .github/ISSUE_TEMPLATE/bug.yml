@@ -9,7 +9,7 @@ body:
   - type: input
     id: version
     attributes:
-      label: KokoroHF version
+      label: Narraneer version
       description: Enter the version from your installer filename or the commit hash if you run from a source checkout.
       placeholder: "4.0.3"
     validations:

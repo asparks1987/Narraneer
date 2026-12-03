@@ -163,6 +163,11 @@ class CharactersDialog(QDialog):
         self.voice_combo.setEditable(True)
         self.voice_combo.currentTextChanged.connect(self._on_voice_changed)
         form.addRow("Voice:", self.voice_combo)
+        self.version_label = QLabel("Voice version:")
+        self.version_combo = QComboBox()
+        self.version_combo.addItem("(current)", "")
+        self.version_combo.currentIndexChanged.connect(self._on_version_changed)
+        form.addRow(self.version_label, self.version_combo)
 
         self.fx_combo = QComboBox()
         self.fx_combo.addItem(_FX_NONE)
@@ -276,6 +281,7 @@ class CharactersDialog(QDialog):
             if voice and self.voice_combo.findText(voice) < 0:
                 self.voice_combo.addItem(voice)
             self.voice_combo.setCurrentText(voice or "")
+            self._fill_voice_versions(character)
             fx = character.preset_data.get("fx_preset") or _FX_NONE
             if fx == "Select FX Preset...":
                 fx = _FX_NONE
@@ -421,6 +427,30 @@ class CharactersDialog(QDialog):
         for voice in self.app.get_all_voices(backend=self.app.backend_for_character(character)):
             self.voice_combo.addItem(voice)
 
+    def _fill_voice_versions(self, character) -> None:
+        backend = self.app.backend_for_character(character) if character is not None else None
+        store = getattr(backend, "voice_store", None)
+        cloning = bool(backend is not None and getattr(backend.capabilities, "supports_voice_cloning", False))
+        self.version_combo.blockSignals(True)
+        try:
+            self.version_combo.clear()
+            self.version_combo.addItem("(current)", "")
+            voice = character.preset_data.get("voice", "") if character is not None else ""
+            records = (store.list_versions(voice, self.app.project_dir)
+                       if cloning and store is not None and hasattr(store, "list_versions") else [])
+            for record in records:
+                version = str(record.get("id", ""))
+                if version:
+                    label = f"{version} (pinned)" if version == getattr(character, "voice_version", None) else version
+                    self.version_combo.addItem(label, version)
+            current = getattr(character, "voice_version", None) or ""
+            index = self.version_combo.findData(current)
+            self.version_combo.setCurrentIndex(index if index >= 0 else 0)
+        finally:
+            self.version_combo.blockSignals(False)
+        self.version_label.setVisible(cloning and bool(records))
+        self.version_combo.setVisible(cloning and bool(records))
+
     def _on_engine_picked(self) -> None:
         engine_id = self.engine_combo.currentData()
         self.set_engine(engine_id)
@@ -443,6 +473,13 @@ class CharactersDialog(QDialog):
             self._current.preset_data["voice"] = text
         else:
             self._current.preset_data.pop("voice", None)
+        self._fill_voice_versions(self._current)
+        self._changed()
+
+    def _on_version_changed(self, _index: int) -> None:
+        if self._loading or self._current is None:
+            return
+        self._current.voice_version = self.version_combo.currentData() or None
         self._changed()
 
     def _on_fx_changed(self, text: str) -> None:

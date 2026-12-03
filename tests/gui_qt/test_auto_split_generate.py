@@ -37,6 +37,57 @@ def test_auto_split_and_generate_creates_one_clip_per_span_and_calls_batch_gener
     assert qt_app.engine.generate_dirty_clips.called
 
 
+def test_transcript_menu_auto_split_creates_clips_without_generating(qt_app):
+    bob = _add_bob(qt_app)
+    qt_app.editor.insertPlainText(_two_speaker_text())
+
+    menu = qt_app.editor._build_context_menu()
+    next(action for action in menu.actions() if action.text() == "Auto-split").trigger()
+
+    assert [clip.character_id for clip in qt_app.document.clips] == [
+        qt_app.document.characters[0].id, bob.id,
+    ]
+    assert not qt_app.engine.generate_dirty_clips.called
+
+
+def test_transcript_menu_splits_untagged_paragraphs_with_active_character(qt_app):
+    _add_bob(qt_app)
+    qt_app.editor.insertPlainText("First paragraph.\n\nSecond paragraph.")
+    menu = qt_app.editor._build_context_menu()
+    next(action for action in menu.actions() if action.text() == "Auto-split").trigger()
+
+    assert len(qt_app.document.clips) == 2
+    assert all(clip.character_id == qt_app.document.characters[0].id for clip in qt_app.document.clips)
+    assert not qt_app.engine.generate_dirty_clips.called
+    assert "2 passage" in qt_app.transport_dock.status_text()
+
+
+def test_auto_split_can_use_sentence_boundaries(qt_app):
+    qt_app.settings["auto_split_by_sentence"] = True
+    qt_app.editor.insertPlainText("First sentence. Second sentence! Third question?")
+    qt_app.auto_split()
+
+    assert len(qt_app.document.clips) == 3
+    assert [qt_app.document.clip_text(clip) for clip in qt_app.document.clips] == [
+        "First sentence.", "Second sentence!", "Third question?",
+    ]
+
+
+def test_review_auto_split_allows_excluding_and_editing_boundaries(qt_app, qtbot):
+    from PySide6.QtCore import Qt
+    from kokoro_hf.qt.auto_split_review import AutoSplitReviewDialog
+
+    text = "First passage.\n\nSecond passage."
+    dialog = AutoSplitReviewDialog(text, [(0, 14, "narrator"), (16, len(text), "narrator")],
+                                   {"narrator": "Narrator"})
+    qtbot.addWidget(dialog)
+    dialog.table.item(0, 0).setCheckState(Qt.CheckState.Unchecked)
+    dialog.table.item(1, 1).setText("15")
+    dialog.table.item(1, 2).setText(str(len(text)))
+
+    assert dialog.selected_triples() == [(15, len(text), "narrator")]
+
+
 def test_auto_split_and_generate_is_noop_and_informs_when_nothing_to_split(qt_app, monkeypatch):
     info_calls = []
     monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda *a, **k: info_calls.append(a)))
@@ -63,6 +114,8 @@ def test_auto_split_and_generate_is_undoable(qt_app):
 
     assert len(qt_app.document.clips) == 2
     assert qt_app.document.undo_stack.can_undo() is True
+    qt_app.document.undo_stack.undo()
+    assert qt_app.document.clips == []
 
     qt_app.undo()
     qt_app.undo()

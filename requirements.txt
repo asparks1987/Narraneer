@@ -1,13 +1,8 @@
 beautifulsoup4==4.14.3
-EbookLib==0.20
-kokoro==0.9.4
 numpy==2.4.1
 pypdf==6.16.1
 packaging
 scipy
-# 0.9.24 and 0.9.25 Linux wheels are built with -march=native and die with SIGILL
-# on AMD Zen 3 (GitHub's ubuntu runners): spotify/pedalboard#454. 0.9.23 imports there.
-pedalboard==0.9.23
 soundfile==0.13.1
 sounddevice
 # torch installed separately for RTX 5050 CUDA support

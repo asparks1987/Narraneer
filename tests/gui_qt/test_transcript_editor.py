@@ -219,6 +219,37 @@ def test_context_menu_characters_submenu_enabled_with_selection(qt_app):
     assert characters_menu.isEnabled() is True
 
 
+def test_context_menu_delete_removes_selected_text_and_can_be_undone(qt_app):
+    editor = _editor(qt_app)
+    _set_text_via_real_edit(editor, "hello world")
+    cursor = editor.textCursor()
+    cursor.setPosition(0)
+    cursor.setPosition(6, QTextCursor.MoveMode.KeepAnchor)
+    editor.setTextCursor(cursor)
+
+    menu = editor._build_context_menu()
+    next(action for action in menu.actions() if action.text() == "Delete").trigger()
+
+    assert editor.toPlainText() == qt_app.document.text == "world"
+    qt_app.undo()
+    assert editor.toPlainText() == qt_app.document.text == "hello world"
+
+
+def test_timeline_delete_removes_clip_assignment_and_can_be_undone(qt_app):
+    editor = _editor(qt_app)
+    _set_text_via_real_edit(editor, "hello world")
+    character = qt_app.document.characters[0]
+    clip = qt_app.document.assign_character_to_range(0, 5, character.id)
+
+    qt_app.timeline_dock.on_clip_delete_requested(clip.id)
+
+    assert qt_app.document.get_clip(clip.id) is None
+    assert qt_app.document.clip_covering(0) is None
+    assert editor.toPlainText() == qt_app.document.text == "hello world"
+    qt_app.undo()
+    assert qt_app.document.clip_covering(0).id == clip.id
+
+
 def test_assign_character_directly_creates_clip_and_rehighlights(qt_app):
     editor = _editor(qt_app)
     _set_text_via_real_edit(editor, "hello world")

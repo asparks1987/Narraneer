@@ -32,10 +32,10 @@ def _clip_block_items(dock):
 def test_timeline_dock_constructed_and_registered(qt_app):
     assert qt_app.timeline_dock is not None
     assert qt_app.timeline_dock.objectName() == "dock_timeline"
-    # The 2x2 grid puts the top row in the Top area and the bottom row
-    # (timeline | transport) in the Left area (see QtTTSApp.arrange_docks_default).
-    assert qt_app.dockWidgetArea(qt_app.timeline_dock) == Qt.DockWidgetArea.LeftDockWidgetArea
-    assert qt_app.dockWidgetArea(qt_app.transcript_dock) == Qt.DockWidgetArea.TopDockWidgetArea
+    # The Arrangement layout keeps transport and timeline across the top;
+    # transcript/settings occupy the editing area below them.
+    assert qt_app.dockWidgetArea(qt_app.timeline_dock) == Qt.DockWidgetArea.TopDockWidgetArea
+    assert qt_app.dockWidgetArea(qt_app.transcript_dock) == Qt.DockWidgetArea.LeftDockWidgetArea
 
 
 def test_dock_renders_clips_already_present_at_startup(qt_app):

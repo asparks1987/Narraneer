@@ -28,9 +28,11 @@ def test_context_menu_shows_generate_action_over_a_clip_block(qt_app):
     menu = qt_app.timeline_dock.timeline_view._build_context_menu(view_pos)
 
     assert menu is not None
-    # No audio, one take: Generate, Lock in time, then the Status submenu
-    # (no Play, Take or Align words).
-    assert [a.text() for a in menu.actions() if not a.isSeparator()] == ["Generate", "Lock in time", "Status"]
+    # No audio, one take: the current Arrangement workflow also exposes
+    # skip-reading and the explicit timing-preserving delete choices.
+    assert [a.text() for a in menu.actions() if not a.isSeparator()] == [
+        "Generate", "Lock in time", "Status", "Pickup", "Skip reading", "Delete clip", "Delete with timing…"
+    ]
 
 
 def test_context_menu_empty_over_lane_background(qt_app):
@@ -41,6 +43,44 @@ def test_context_menu_empty_over_lane_background(qt_app):
     menu = qt_app.timeline_dock.timeline_view._build_context_menu(qt_app.timeline_dock.timeline_view.mapFromScene(9999, 9999))
 
     assert menu is None
+
+
+def test_play_clip_context_includes_adjacent_timeline_clips(qt_app, monkeypatch):
+    from types import SimpleNamespace
+
+    clip = _make_clip(qt_app)
+    first = SimpleNamespace(clip=SimpleNamespace(id="before"), start_s=1.0, end_s=2.0)
+    middle = SimpleNamespace(clip=SimpleNamespace(id=clip.id), start_s=2.0, end_s=3.0)
+    last = SimpleNamespace(clip=SimpleNamespace(id="after"), start_s=3.0, end_s=4.0)
+    arrangement = SimpleNamespace(placed=[first, middle, last])
+    monkeypatch.setattr(qt_app, "current_arrangement", lambda: arrangement)
+    calls = []
+    monkeypatch.setattr(qt_app.transport, "play_from_range",
+                        lambda start, end, pre_roll_s: calls.append((start, end, pre_roll_s)))
+
+    assert qt_app.play_clip_context(clip.id)
+    assert calls == [(1.0, 4.0, 0.25)]
+
+
+def test_approved_clip_records_take_fingerprint_and_regeneration_flags_review(qt_app):
+    from kokoro_hf.daw.models import Segment
+
+    clip = _make_clip(qt_app)
+    clip.segments = [Segment(text="hello world", cache_key="old", audio_path="old.wav", duration=1.0)]
+    assert qt_app.approve_clip(clip.id)
+    assert clip.status == "approved"
+    assert clip.extra["approval"]["take"] == 0
+    assert not clip.extra.get("approval_stale")
+
+    qt_app.timeline_dock._apply_results(clip, [{"text": "hello world", "path": "new.wav",
+                                                "duration": 1.0, "cache_key": "new", "take": 1}],
+                                       qt_app.level)
+    assert clip.extra["approval_stale"] is True
+    assert "Approval stale" in clip.note
+
+    qt_app.document.undo_stack.undo()
+    assert clip.status == "todo"
+    assert "approval_stale" not in clip.extra
 
 
 def test_generate_clip_requested_signal_carries_clip_id(qt_app):

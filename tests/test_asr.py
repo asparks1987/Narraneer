@@ -440,7 +440,7 @@ def test_whisper_model_name_and_size_follow_the_env(monkeypatch):
 
 
 def test_whisper_model_cached_probes_without_downloading(monkeypatch):
-    import faster_whisper.utils as fw_utils
+    fw_utils = pytest.importorskip("faster_whisper.utils")
 
     calls = []
 

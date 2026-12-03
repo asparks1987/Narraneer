@@ -38,16 +38,23 @@ from __future__ import annotations
 
 import asyncio
 import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from uuid import uuid4
 
-from PySide6.QtCore import Signal
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QComboBox, QDockWidget, QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit,
     QMessageBox, QPlainTextEdit, QPushButton, QScrollArea, QVBoxLayout, QWidget,
 )
 
+import playback
+
 from kokoro_hf.engine.asr import (
     ASR_ENGINES, get_vosk_model_path, reload_vosk_model_path, set_vosk_model_path, transcribe_wav,
 )
+from kokoro_hf.audio.reference_quality import analyze_reference, quality_summary
+from kokoro_hf.audio.voice_bundle import create_bundle, import_bundle
 from kokoro_hf.qt import asr_prompt
 from kokoro_hf.qt.docks.scrolling import scrollable
 from kokoro_hf.qt.docks.voice_header import engine_header
@@ -56,6 +63,7 @@ from kokoro_hf.qt.docks.voice_header import engine_header
 class VoiceCloneDock(QDockWidget):
     transcribeFinished = Signal(bool, str)
     saveFinished = Signal(bool, str)
+    clonePreviewFinished = Signal(bool, str)
 
     def __init__(self, app, parent=None):
         super().__init__("Voice Reference", parent)
@@ -66,8 +74,10 @@ class VoiceCloneDock(QDockWidget):
         # cloning engine.
         self.backend_id = app.voices_backend().id
         self.store = app.voices_backend().voice_store
+        self._recordings = None
         self.transcribeFinished.connect(self._on_transcribe_finished)
         self.saveFinished.connect(self._on_save_finished)
+        self.clonePreviewFinished.connect(self._on_clone_preview_finished)
 
         content = QWidget()
         layout = QVBoxLayout(content)
@@ -81,12 +91,40 @@ class VoiceCloneDock(QDockWidget):
         browse_btn = QPushButton("Browse...")
         browse_btn.clicked.connect(self._browse_wav)
         wav_row.addWidget(browse_btn)
+        trim_btn = QPushButton("Trim…")
+        trim_btn.setToolTip("Select and audition a clean portion without changing the original recording.")
+        trim_btn.clicked.connect(self._trim_wav)
+        wav_row.addWidget(trim_btn)
+        cleanup_btn = QPushButton("Clean up…")
+        cleanup_btn.setToolTip("Preview gentle rumble, hum, and silence cleanup without changing the original.")
+        cleanup_btn.clicked.connect(self._cleanup_wav)
+        wav_row.addWidget(cleanup_btn)
+        record_btn = QPushButton("Record…")
+        record_btn.clicked.connect(self._record_reference)
+        wav_row.addWidget(record_btn)
         layout.addLayout(wav_row)
+        self.check_audio_btn = QPushButton("Check audio quality")
+        self.check_audio_btn.clicked.connect(self._check_audio_quality)
+        layout.addWidget(self.check_audio_btn)
 
         layout.addWidget(QLabel("<b>Transcript</b> (what's said in the audio)"))
         self.transcript_edit = QPlainTextEdit()
         self.transcript_edit.setFixedHeight(100)
         layout.addWidget(self.transcript_edit)
+
+        audition_row = QHBoxLayout()
+        audition_row.addWidget(QLabel("Audition text:"))
+        self.audition_text_edit = QLineEdit("This is a short audition of my cloned voice.")
+        self.audition_text_edit.setToolTip("Fresh text is useful for checking whether the voice works beyond its reference transcript.")
+        audition_row.addWidget(self.audition_text_edit, 1)
+        self.original_preview_btn = QPushButton("Play original")
+        self.original_preview_btn.clicked.connect(self._preview_original)
+        audition_row.addWidget(self.original_preview_btn)
+        self.clone_preview_btn = QPushButton("Preview clone")
+        self.clone_preview_btn.setToolTip("Render the audition text with the saved reference voice.")
+        self.clone_preview_btn.clicked.connect(self._preview_clone)
+        audition_row.addWidget(self.clone_preview_btn)
+        layout.addLayout(audition_row)
 
         engine_row = QHBoxLayout()
         engine_row.addWidget(QLabel("ASR Engine:"))
@@ -143,6 +181,17 @@ class VoiceCloneDock(QDockWidget):
         layout.addLayout(save_row)
 
         layout.addWidget(QLabel("<b>Saved References:</b>"))
+        bundle_row = QHBoxLayout()
+        self.export_voice_btn = QPushButton("Export bundle…")
+        self.export_voice_btn.setToolTip("Export the selected saved reference and transcript without credentials.")
+        self.export_voice_btn.clicked.connect(self._export_bundle)
+        self.import_voice_btn = QPushButton("Import bundle…")
+        self.import_voice_btn.setToolTip("Import a checksum-verified Narraneer voice bundle.")
+        self.import_voice_btn.clicked.connect(self._import_bundle)
+        bundle_row.addWidget(self.export_voice_btn)
+        bundle_row.addWidget(self.import_voice_btn)
+        bundle_row.addStretch(1)
+        layout.addLayout(bundle_row)
         self.list_scroll = QScrollArea()
         self.list_scroll.setWidgetResizable(True)
         self.list_scroll.setMinimumHeight(120)
@@ -160,6 +209,82 @@ class VoiceCloneDock(QDockWidget):
         path, _ = QFileDialog.getOpenFileName(self, "Select reference audio", filter="Audio (*.wav)")
         if path:
             self.wav_path_edit.setText(path)
+            self._check_audio_quality()
+
+    def _check_audio_quality(self) -> None:
+        wav_path = self.wav_path_edit.text().strip()
+        if not wav_path or not os.path.isfile(wav_path):
+            self.status_label.setText("Select a WAV file to check its recording quality.")
+            return
+        try:
+            self.status_label.setText(quality_summary(analyze_reference(wav_path)))
+        except (OSError, RuntimeError, ValueError) as error:
+            self.status_label.setText(f"Audio check failed: {error}")
+
+    def _trim_wav(self) -> None:
+        source = self.wav_path_edit.text().strip()
+        if not source or not os.path.isfile(source):
+            self.status_label.setText("Select a WAV file before trimming it.")
+            return
+        try:
+            if self._recordings is None:
+                self._recordings = TemporaryDirectory(prefix="narraneer-voice-")
+            output = Path(self._recordings.name) / f"{uuid4().hex}-trimmed.wav"
+            from kokoro_hf.qt.reference_trim import ReferenceTrimDialog
+            dialog = ReferenceTrimDialog(source, output, self)
+            accepted = dialog.exec()
+            dialog.deleteLater()
+        except (OSError, RuntimeError, ValueError) as error:
+            self.status_label.setText(f"Could not prepare trim: {error}")
+            return
+        if accepted and output.is_file():
+            self.wav_path_edit.setText(str(output))
+            self._check_audio_quality()
+            self.status_label.setText("Trimmed reference selected. Review the transcript before saving.")
+
+    def _record_reference(self) -> None:
+        try:
+            from kokoro_hf.qt.reference_recording import ReferenceRecordingDialog
+        except (ImportError, OSError):
+            self.status_label.setText("Microphone recording is unavailable. You can still browse for a WAV.")
+            return
+        try:
+            if self._recordings is None:
+                self._recordings = TemporaryDirectory(prefix="narraneer-voice-")
+            output = Path(self._recordings.name) / f"{uuid4().hex}.wav"
+            dialog = ReferenceRecordingDialog(output, self)
+            accepted = dialog.exec()
+            dialog.deleteLater()
+        except OSError as error:
+            self.status_label.setText(f"Could not prepare the recording. {error}")
+            return
+        if accepted and output.is_file():
+            self.wav_path_edit.setText(str(output))
+            self.transcript_edit.clear()
+            self._check_audio_quality()
+        else:
+            output.unlink(missing_ok=True)
+
+    def _cleanup_wav(self) -> None:
+        source = self.wav_path_edit.text().strip()
+        if not source or not os.path.isfile(source):
+            self.status_label.setText("Select a WAV file before cleaning it up.")
+            return
+        try:
+            if self._recordings is None:
+                self._recordings = TemporaryDirectory(prefix="narraneer-voice-")
+            output = Path(self._recordings.name) / f"{uuid4().hex}-cleaned.wav"
+            from kokoro_hf.qt.reference_cleanup import ReferenceCleanupDialog
+            dialog = ReferenceCleanupDialog(source, output, self)
+            accepted = dialog.exec()
+            dialog.deleteLater()
+        except (OSError, RuntimeError, ValueError) as error:
+            self.status_label.setText(f"Could not prepare cleanup: {error}")
+            return
+        if accepted and output.is_file():
+            self.wav_path_edit.setText(str(output))
+            self._check_audio_quality()
+            self.status_label.setText("Cleaned reference selected. Review the transcript before saving.")
 
     # --- ASR engine picker -------------------------------------------------
 
@@ -201,6 +326,24 @@ class VoiceCloneDock(QDockWidget):
             return
 
         engine = self.asr_engine_combo.currentData() or ASR_ENGINES[0].id
+        if engine == "audio8" and not self.app.settings.get("audio8_asr_terms_accepted"):
+            terms = QMessageBox(self)
+            terms.setWindowTitle("Audio8 transcription model")
+            terms.setText(
+                "Audio8 ASR is a separate, noncommercial transcription model. Review the "
+                '<a href="https://creativecommons.org/licenses/by-nc/4.0/">CC BY-NC 4.0 terms</a> '
+                "before downloading it. Whisper remains available for transcription."
+            )
+            terms.setTextFormat(Qt.TextFormat.RichText)
+            terms.setTextInteractionFlags(Qt.TextInteractionFlag.TextBrowserInteraction)
+            accept = terms.addButton("Accept and use Audio8 ASR", QMessageBox.ButtonRole.AcceptRole)
+            cancel = terms.addButton(QMessageBox.StandardButton.Cancel)
+            terms.setDefaultButton(cancel)
+            terms.exec()
+            if terms.clickedButton() != accept:
+                return
+            self.app.settings["audio8_asr_terms_accepted"] = True
+            self.app.schedule_save()
         vosk_model_path = self.vosk_model_edit.text().strip()
         if engine == "vosk" and not vosk_model_path:
             QMessageBox.warning(self, "Error", "Enter a Vosk model folder first.")
@@ -247,6 +390,55 @@ class VoiceCloneDock(QDockWidget):
             prefix = "" if payload.startswith("Transcription failed") else "Transcription failed: "
             self.status_label.setText(f"{prefix}{payload}")
 
+    def _preview_original(self) -> None:
+        path = self.wav_path_edit.text().strip()
+        if not path or not os.path.isfile(path):
+            self.status_label.setText("Select or load a reference WAV first.")
+            return
+        try:
+            playback.play(path)
+            self.status_label.setText("Playing original reference…")
+        except (OSError, RuntimeError) as error:
+            self.status_label.setText(f"Could not play original reference: {error}")
+
+    def _preview_clone(self) -> None:
+        name = self.name_edit.text().strip()
+        text = self.audition_text_edit.text().strip()
+        if not name or name not in self.store.list_references(getattr(self.app, "project_dir", None)):
+            self.status_label.setText("Load or save a reference before previewing the clone.")
+            return
+        if not text:
+            self.status_label.setText("Enter audition text first.")
+            return
+        if self._recordings is None:
+            self._recordings = TemporaryDirectory(prefix="narraneer-voice-")
+        output = str(Path(self._recordings.name) / f"{uuid4().hex}-clone-preview.wav")
+        backend = self.app.voices_backend()
+        settings = dict(self.app.engine_settings(backend.id) or {})
+        lang_code = settings.get("lang_code")
+        settings.update({"project_dir": getattr(self.app, "project_dir", None),
+                         "lexicon": self.app.settings.get("lexicon", {})})
+        self.clone_preview_btn.setEnabled(False)
+        self.status_label.setText("Rendering clone audition…")
+
+        def _done(future):
+            try:
+                ok = bool(future.result())
+                self.clonePreviewFinished.emit(ok, output if ok else "Clone audition failed.")
+            except Exception as error:  # noqa: BLE001 - surfaced in the dock
+                self.clonePreviewFinished.emit(False, f"Clone audition failed: {error}")
+
+        future = backend.preview(text, name, 1.0, output, settings, lang_code=lang_code)
+        future.add_done_callback(_done)
+
+    def _on_clone_preview_finished(self, success: bool, payload: str) -> None:
+        self.clone_preview_btn.setEnabled(True)
+        if success:
+            self.status_label.setText("Playing clone audition…")
+            playback.play(payload)
+        else:
+            self.status_label.setText(payload)
+
     # --- saved references (name -> wav+transcript sidecar pair) ---------
 
     def _on_save_clicked(self) -> None:
@@ -263,6 +455,19 @@ class VoiceCloneDock(QDockWidget):
         if not transcript:
             QMessageBox.warning(self, "Error", "Enter or auto-transcribe a transcript first.")
             return
+        try:
+            quality = analyze_reference(wav_path)
+        except (OSError, RuntimeError, ValueError) as error:
+            QMessageBox.warning(self, "Invalid reference audio", str(error))
+            return
+        if quality.warnings:
+            answer = QMessageBox.warning(
+                self, "Reference audio warnings", quality_summary(quality) +
+                "\n\nSave it anyway?", QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if answer != QMessageBox.StandardButton.Yes:
+                return
         try:
             if name in self.store.list_references(require_access=True):
                 if QMessageBox.question(self, "Overwrite", f"Reference '{name}' exists. Overwrite?") != QMessageBox.StandardButton.Yes:
@@ -287,6 +492,48 @@ class VoiceCloneDock(QDockWidget):
         wav = self.store.find_wav(name, project_dir) or self.store.global_wav_path(name)
         self.wav_path_edit.setText(wav)
         self.transcript_edit.setPlainText(self.store.get_transcript(name, project_dir))
+
+    def _export_bundle(self) -> None:
+        name = self.name_edit.text().strip()
+        if not name:
+            self.status_label.setText("Load a saved reference before exporting it.")
+            return
+        project_dir = getattr(self.app, "project_dir", None)
+        wav = self.store.find_wav(name, project_dir)
+        transcript = self.store.get_transcript(name, project_dir)
+        if not wav or not transcript:
+            self.status_label.setText("The selected reference is missing its WAV or transcript.")
+            return
+        path, _ = QFileDialog.getSaveFileName(self, "Export voice bundle", f"{name}.narraneer-voice",
+                                              "Narraneer voice bundle (*.narraneer-voice)")
+        if not path:
+            return
+        try:
+            create_bundle(wav, transcript, path, name)
+        except (OSError, ValueError) as error:
+            self.status_label.setText(f"Voice export failed: {error}")
+        else:
+            self.status_label.setText(f"Exported voice bundle: {Path(path).name}")
+
+    def _import_bundle(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(self, "Import voice bundle", filter=
+                                              "Narraneer voice bundle (*.narraneer-voice *.zip)")
+        if not path:
+            return
+        try:
+            if self._recordings is None:
+                self._recordings = TemporaryDirectory(prefix="narraneer-voice-")
+            name, wav, transcript = import_bundle(path, Path(self._recordings.name) / uuid4().hex)
+            if name in self.store.list_references(require_access=True):
+                if QMessageBox.question(self, "Overwrite", f"Reference '{name}' exists. Overwrite?") != QMessageBox.StandardButton.Yes:
+                    return
+            self.store.save_reference(name, str(wav), transcript)
+        except (OSError, ValueError) as error:
+            self.status_label.setText(f"Voice import failed: {error}")
+            return
+        self._load_reference(name)
+        self.refresh_list()
+        self.status_label.setText(f"Imported and saved: {name}")
 
     def refresh_list(self) -> None:
         self.app.refresh_voice_choices()

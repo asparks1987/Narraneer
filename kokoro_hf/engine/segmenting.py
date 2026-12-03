@@ -92,11 +92,11 @@ def enabled_levels(config):
     return {level for level, key in BOUNDARY_KEYS.items() if config.get(key, True)}
 
 
-def _choose_cut(levels, start, n, target):
+def _choose_cut(levels, start, n, target, hard_limit):
     """The index of the last word of the piece that starts at `start`."""
     low = start + max(1, math.ceil(target * _BAND_LOW)) - 1
-    high = start + math.floor(target * _BAND_HIGH) - 1
-    hard = start + max(1, math.floor(target * HARD_LIMIT_FACTOR)) - 1
+    high = start + min(hard_limit, math.floor(target * _BAND_HIGH)) - 1
+    hard = start + hard_limit - 1
     ideal = start + target - 1
 
     def best(lo, hi):
@@ -131,6 +131,12 @@ def _cuts(text, config):
     tokens = [m.group() for m in matches]
     n = len(tokens)
     target = target_words(config)
+    hard_limit = math.floor(target * HARD_LIMIT_FACTOR)
+    if config.get("engine_id") == "audio8" and config.get("render_location") == "space":
+        # Keep long passages in smaller inference segments while leaving the
+        # original timeline clip intact. The desktop can still batch segments.
+        hard_limit = min(hard_limit, 40)
+        target = min(target, hard_limit)
     enabled = enabled_levels(config)
 
     levels = []
@@ -145,12 +151,12 @@ def _cuts(text, config):
     start = 0
     while start < n:
         remaining = n - start
-        if remaining <= math.floor(target * _BAND_HIGH):
+        if remaining <= min(hard_limit, math.floor(target * _BAND_HIGH)):
             cut = n - 1
         else:
-            cut = _choose_cut(levels, start, n, target)
+            cut = _choose_cut(levels, start, n, target, hard_limit)
             tail = n - 1 - cut
-            if 0 < tail < math.ceil(target * _BAND_LOW) and remaining <= math.floor(target * HARD_LIMIT_FACTOR):
+            if 0 < tail < math.ceil(target * _BAND_LOW) and remaining <= hard_limit:
                 cut = n - 1  # don't leave a scrap of a few words on its own
         cuts.append((start, cut, levels[cut]))
         start = cut + 1

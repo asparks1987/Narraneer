@@ -149,6 +149,31 @@ class CompositeCommand(Command):
             command.undo(document)
 
 
+class RestoreDocumentSnapshotCommand(Command):
+    """Restore a serialized document snapshot as one undoable edit."""
+
+    def __init__(self, before: dict, after: dict):
+        self.before = copy.deepcopy(before)
+        self.after = copy.deepcopy(after)
+
+    @staticmethod
+    def _apply(document, snapshot: dict) -> None:
+        from kokoro_hf.daw.serialization import document_from_dict
+
+        restored = document_from_dict(snapshot)
+        # Keep the live Document object so app/dock closures remain valid.
+        # Runtime callbacks and the undo stack are intentionally preserved;
+        # only serialized project state is replaced.
+        for field in ("runs", "clips", "tracks", "characters", "settings"):
+            setattr(document, field, copy.deepcopy(getattr(restored, field)))
+
+    def do(self, document) -> None:
+        self._apply(document, self.after)
+
+    def undo(self, document) -> None:
+        self._apply(document, self.before)
+
+
 class _EditSnapshot:
     """What `Document.replace_text` or `assign_character_to_range` over
     `[lo, hi]` can change, copied before it runs, so undoing one edit in a
@@ -256,6 +281,74 @@ class _EditSnapshot:
     @staticmethod
     def _ids_now(document) -> set:
         return {clip.id for clip in document.clips}
+
+
+class DeleteClipCommand(Command):
+    def __init__(self, clip_id: str):
+        self.clip_id = clip_id
+
+    def do(self, document) -> None:
+        start, end = document.clip_extent(self.clip_id)
+        self._snapshot = _EditSnapshot(document, start, end)
+        document.delete_clip(self.clip_id)
+        self._snapshot.seal(document)
+
+    def undo(self, document) -> None:
+        self._snapshot.restore(document)
+
+
+class SplitClipAtCommand(Command):
+    """Split one generated or imported clip at a transcript offset."""
+
+    def __init__(self, clip_id: str, offset: int):
+        self.clip_id = clip_id
+        self.offset = int(offset)
+        self._snapshot = None
+
+    def do(self, document) -> None:
+        clip = document.get_clip(self.clip_id)
+        extent = document.clip_extent(self.clip_id) if clip is not None else None
+        if clip is None or extent is None or not extent[0] < self.offset < extent[1]:
+            raise ValueError("A clip can only be split at an interior transcript position.")
+        self._snapshot = _EditSnapshot(document, extent[0], extent[1])
+        document._split_clip_at(clip, self.offset)
+        document.touch()
+        self._snapshot.seal(document)
+
+    def undo(self, document) -> None:
+        if self._snapshot is not None:
+            self._snapshot.restore(document)
+
+
+class JoinClipsCommand(Command):
+    """Join adjacent compatible generated clips and invalidate their audio."""
+
+    def __init__(self, left_id: str, right_id: str):
+        self.left_id = left_id
+        self.right_id = right_id
+        self._snapshot = None
+
+    def do(self, document) -> None:
+        left = document.get_clip(self.left_id)
+        right = document.get_clip(self.right_id)
+        left_extent = document.clip_extent(self.left_id) if left is not None else None
+        right_extent = document.clip_extent(self.right_id) if right is not None else None
+        if (left is None or right is None or left.source != "generated" or right.source != "generated"
+                or not document._continues(left, right) or left_extent is None or right_extent is None
+                or left_extent[1] != right_extent[0]):
+            raise ValueError("Only adjacent generated clips with the same character can be joined.")
+        self._snapshot = _EditSnapshot(document, left_extent[0], right_extent[1])
+        document._merge_clip_into(left, right)
+        left.segments = []
+        left.takes = {}
+        left.overrides.pop("take", None)
+        left.status = "todo"
+        document.touch()
+        self._snapshot.seal(document)
+
+    def undo(self, document) -> None:
+        if self._snapshot is not None:
+            self._snapshot.restore(document)
 
 
 class AssignCharacterCommand(Command):
@@ -539,6 +632,19 @@ class MoveClipBeforeCommand(Command):
             return
         document.runs = remaining[:insert_at] + moving + remaining[insert_at:]
         document._normalize_runs()
+        # Keep metadata order aligned with the text order.  This matters for
+        # chapter/subproject navigators, and also makes a text reorder remain
+        # stable after save/reload.  The full pre-edit clip list is already
+        # captured above, so undo restores it exactly.
+        moving_clip = next((clip for clip in document.clips if clip.id == self.clip_id), None)
+        before_clip = next((clip for clip in document.clips if clip.id == self.before_clip_id), None)
+        if moving_clip is not None and before_clip is not None:
+            clips = [clip for clip in document.clips if clip.id != self.clip_id]
+            before_index = next((index for index, clip in enumerate(clips)
+                                 if clip.id == self.before_clip_id), None)
+            if before_index is not None:
+                clips.insert(before_index, moving_clip)
+                document.clips = clips
         self._previous_timestamp = clip.timeline_timestamp
         if self.timestamp is not None:
             clip.timeline_timestamp = self.timestamp
@@ -671,6 +777,98 @@ class DeleteTakeCommand(Command):
         clip = document.get_clip(self.clip_id)
         if clip is not None and self._segments is not None:
             clip.takes[self.index] = self._segments
+
+
+class ApproveClipCommand(Command):
+    """Approve one clip's active take and spoken-input fingerprint."""
+
+    def __init__(self, clip_id: str, fingerprint: dict):
+        self.clip_id = clip_id
+        self.fingerprint = copy.deepcopy(dict(fingerprint or {}))
+        self._previous_status = None
+        self._previous_extra = None
+
+    def do(self, document) -> None:
+        clip = document.get_clip(self.clip_id)
+        if clip is None:
+            return
+        self._previous_status = clip.status
+        self._previous_extra = copy.deepcopy(clip.extra)
+        clip.status = "approved"
+        clip.extra["approval"] = copy.deepcopy(self.fingerprint)
+        clip.extra.pop("approval_stale", None)
+
+    def undo(self, document) -> None:
+        clip = document.get_clip(self.clip_id)
+        if clip is None or self._previous_status is None:
+            return
+        clip.status = self._previous_status
+        clip.extra = copy.deepcopy(self._previous_extra)
+
+
+class ReplaceClipWithPickupCommand(Command):
+    """Replace a generated clip's active audio with a user-recorded pickup.
+
+    The pickup is represented as an imported-style clip because its WAV is
+    user audio rather than model output; the previous generated take is
+    parked so it can still be compared or restored.  Runs are changed to
+    imported kind in the same undo step, keeping the transcript and audio
+    model consistent.
+    """
+
+    def __init__(self, clip_id: str, audio_path: str, duration: float, source: str, source_entry: dict):
+        self.clip_id = clip_id
+        self.audio_path = str(audio_path)
+        self.duration = float(duration)
+        self.source = str(source)
+        self.source_entry = copy.deepcopy(dict(source_entry or {}))
+        self._previous_clip = None
+        self._previous_run_kinds = None
+        self._previous_sources = None
+
+    def do(self, document) -> None:
+        from kokoro_hf.daw.models import IMPORTED
+        from kokoro_hf.daw.imported import words_from_cue
+
+        clip = document.get_clip(self.clip_id)
+        if clip is None:
+            return
+        self._previous_clip = copy.deepcopy(clip)
+        self._previous_run_kinds = [
+            (run, run.kind, copy.deepcopy(run.words)) for run in document.runs if run.clip_id == self.clip_id
+        ]
+        self._previous_sources = copy.deepcopy(document.settings.get("sources", {}))
+        active_take = int(clip.overrides.get("take", 0) or 0)
+        if clip.segments:
+            clip.takes[active_take] = copy.deepcopy(clip.segments)
+        clip.source = IMPORTED
+        clip.original_audio_path = None
+        document.add_sources({self.source: {**self.source_entry, "path": self.audio_path}})
+        words = words_from_cue(document.clip_text(clip), 0.0, self.duration, self.source)
+        for run, _kind, _words in self._previous_run_kinds:
+            run.words = copy.deepcopy(words)
+        clip.overrides.pop("take", None)
+        clip.status = "generated"
+        for run, _kind, _words in self._previous_run_kinds:
+            run.kind = IMPORTED
+        document.refresh_imported_segments({clip.id})
+
+    def undo(self, document) -> None:
+        clip = document.get_clip(self.clip_id)
+        if clip is None or self._previous_clip is None:
+            return
+        for index, current in enumerate(document.clips):
+            if current.id == self.clip_id:
+                document.clips[index] = copy.deepcopy(self._previous_clip)
+                break
+        for run, kind, words in self._previous_run_kinds or ():
+            run.kind = kind
+            run.words = copy.deepcopy(words)
+        if self._previous_sources is not None:
+            if self._previous_sources:
+                document.settings["sources"] = copy.deepcopy(self._previous_sources)
+            else:
+                document.settings.pop("sources", None)
 
 
 class ReplaceWithNestedCommand(Command):
