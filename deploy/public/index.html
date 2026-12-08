@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Narraneer · Narration preview</title>
+  <style>
+    :root { color-scheme: light dark; font: 1rem/1.55 system-ui, sans-serif; }
+    body { margin: 0; background: #142528; color: #f5ede0; }
+    main { width: min(42rem, calc(100% - 2rem)); margin: 3rem auto; }
+    h1 { font-size: clamp(2.3rem, 7vw, 4rem); letter-spacing: -.05em; margin: 0; }
+    form { display: grid; gap: .8rem; padding: 1.25rem; border: 1px solid #66807c;
+           border-radius: 1rem; background: #203639; }
+    label, legend { font-weight: 600; }
+    #upload { display: block; }
+    #upload[hidden], #result[hidden] { display: none; }
+    fieldset { border: 1px solid #66807c; border-radius: .5rem; padding: 1rem; }
+    fieldset label { display: block; margin-top: .8rem; }
+    textarea, select, button { box-sizing: border-box; width: 100%; padding: .7rem;
+                              font: inherit; border-radius: .4rem; }
+    button { background: #f1bf80; color: #171d1c; border: 0; font-weight: 700; cursor: pointer; }
+    button:disabled { opacity: .65; cursor: wait; }
+    a { color: #ffd49e; }
+    audio { width: 100%; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Narraneer</h1>
+    <p>Turn up to 400 characters into a short narration preview.</p>
+    <form id="preview">
+      <label for="voice">Voice</label>
+      <select id="voice">
+        <option value="sample-one">Sample voice · US English</option>
+        <option value="sample-two">Sample voice · UK English</option>
+        <option value="upload">Upload a reference</option>
+      </select>
+      <fieldset id="upload" hidden disabled>
+        <legend>Your voice reference</legend>
+        <label for="reference">WAV recording under 30 seconds</label>
+        <input id="reference" type="file" accept=".wav,audio/wav" required>
+        <label for="transcript">Words spoken in the recording</label>
+        <textarea id="transcript" rows="3" maxlength="1200" required></textarea>
+        <label><input id="permission" type="checkbox" required> I have permission to use this voice.</label>
+        <p>Your recording and text are sent to the Space for this request. The Space removes its
+          temporary WAV when rendering finishes. Use a private renderer for personal material.</p>
+      </fieldset>
+      <label for="text">Narration text</label>
+      <textarea id="text" rows="5" maxlength="400" required>At the end of the lane, a warm light shone from the kitchen window.</textarea>
+      <button id="render">Render preview</button>
+      <div id="status" role="status" aria-live="polite"></div>
+      <div id="result" hidden>
+        <audio id="player" controls></audio>
+        <a id="download" download="narraneer-preview.wav">Download WAV</a>
+      </div>
+    </form>
+    <p><a href="https://github.com/asparks1987/Narraneer">Narraneer source and desktop app</a></p>
+  </main>
+  <script>
+    const byId = id => document.getElementById(id);
+    const voice = byId("voice");
+    let audioUrl;
+    voice.addEventListener("change", () => {
+      const uploading = voice.value === "upload";
+      byId("upload").hidden = !uploading;
+      byId("upload").disabled = !uploading;
+    });
+
+    function encodeFile(file) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result.split(",", 2)[1]);
+        reader.onerror = () => reject(new Error("The browser could not read that WAV."));
+        reader.readAsDataURL(file);
+      });
+    }
+
+    byId("preview").addEventListener("submit", async event => {
+      event.preventDefault();
+      const button = byId("render");
+      const status = byId("status");
+      button.disabled = true;
+      byId("result").hidden = true;
+      byId("player").pause();
+      if (audioUrl) {
+        URL.revokeObjectURL(audioUrl);
+        audioUrl = undefined;
+      }
+      status.textContent = "Waiting for the renderer…";
+      try {
+        const payload = {voice: voice.value, text: byId("text").value};
+        if (payload.voice === "upload") {
+          const file = byId("reference").files[0];
+          if (!file || file.size > 12 * 1024 * 1024) throw new Error("Choose a WAV of up to 12 MiB.");
+          payload.transcript = byId("transcript").value;
+          payload.permission = byId("permission").checked;
+          payload.reference = await encodeFile(file);
+        }
+        const response = await fetch("./preview", {
+          method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(payload)
+        });
+        if (!response.ok) {
+          const error = await response.json().catch(() => ({}));
+          throw new Error(error.detail || "The preview service is temporarily unavailable.");
+        }
+        audioUrl = URL.createObjectURL(await response.blob());
+        byId("player").src = audioUrl;
+        byId("download").href = audioUrl;
+        byId("result").hidden = false;
+        status.textContent = "Preview ready.";
+      } catch (error) {
+        status.textContent = error.message;
+      } finally {
+        button.disabled = false;
+      }
+    });
+  </script>
+</body>
+</html>
