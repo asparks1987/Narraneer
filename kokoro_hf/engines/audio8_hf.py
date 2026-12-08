@@ -152,19 +152,100 @@ def _job_error(exc):
     return Audio8SpaceError("The Audio8 Space could not render. Check its status and build logs.")
 
 
-class Audio8SpaceRun:
-    """Batch compatible pending segments from clip workers into one GPU queue."""
+class Audio8BatchRun:
+    """Coalesce compatible clip requests and deliver results in caller order."""
 
-    def __init__(self, cancel_event, batch_size=1, on_status=None, *, token=None, repo=None):
-        self.cancel = cancel_event
-        self.batch_size = max(1, min(int(batch_size), MAX_SPACE_BATCH))
-        self.on_status = on_status
-        self._downloads = TemporaryDirectory(prefix="kokorohf-audio8-", ignore_cleanup_errors=True)
-        self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="audio8-space")
+    def __init__(self, cancel, batch_size, worker_name):
+        self.cancel = cancel
+        self.batch_size = batch_size
+        self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix=worker_name)
         self._condition = threading.Condition()
         self._pending = []
         self._scheduled = False
         self._failure = None
+
+    def _validate_reference(self, voice, transcript):
+        pass
+
+    def _check_cancel(self):
+        if self.cancel.is_set():
+            raise RuntimeError("Render cancelled.")
+
+    def _normalize_error(self, error):
+        return error
+
+    def render(self, texts, voice, transcript, options):
+        """Yield a clip's results in its original order, even across batches."""
+        self._check_cancel()
+        self._validate_reference(voice, transcript)
+        group = (voice_fingerprint(voice), transcript, tuple(sorted(options.items())))
+        requests = [_Request(text, voice, transcript, dict(options), group, Future()) for text in texts]
+        if not requests:
+            return
+        with self._condition:
+            if self._failure is not None:
+                raise self._failure
+            self._pending.extend(requests)
+            if not self._scheduled:
+                self._scheduled = True
+                self._executor.submit(self._drain)
+            self._condition.notify()
+        for request in requests:
+            audio = request.result.result()
+            self._check_cancel()
+            yield audio
+
+    def _take_batch(self):
+        with self._condition:
+            if not self._pending:
+                self._scheduled = False
+                return []
+            group = self._pending[0].group
+            self._condition.wait_for(
+                lambda: sum(item.group == group for item in self._pending) >= self.batch_size,
+                # Large chapter batches need time for the clip workers to
+                # resolve their references and read the cache. Keep small
+                # previews responsive while allowing large runs to fill.
+                timeout=min(0.5, 0.04 + 0.004 * (self.batch_size - 1)),
+            )
+            batch = self._select_batch([item for item in self._pending if item.group == group])
+            selected = {id(item) for item in batch}
+            self._pending = [item for item in self._pending if id(item) not in selected]
+            return batch
+
+    def _select_batch(self, compatible):
+        return compatible[:self.batch_size]
+
+    def _drain(self):
+        while batch := self._take_batch():
+            try:
+                self._check_cancel()
+                results = self._render_batch(batch)
+                if len(results) != len(batch):
+                    raise RuntimeError("The Audio8 worker returned the wrong number of segments.")
+            except Exception as exc:
+                error = self._normalize_error(exc)
+                with self._condition:
+                    self._failure = error
+                    batch.extend(self._pending)
+                    self._pending.clear()
+                    self._scheduled = False
+                for item in batch:
+                    item.result.set_exception(error)
+                return
+            for item, audio in zip(batch, results, strict=True):
+                if isinstance(audio, Exception):
+                    item.result.set_exception(audio)
+                else:
+                    item.result.set_result(audio)
+
+class Audio8SpaceRun(Audio8BatchRun):
+    """Batch compatible pending segments from clip workers into one GPU queue."""
+
+    def __init__(self, cancel_event, batch_size=1, on_status=None, *, token=None, repo=None):
+        super().__init__(cancel_event, max(1, min(int(batch_size), MAX_SPACE_BATCH)), "audio8-space")
+        self.on_status = on_status
+        self._downloads = TemporaryDirectory(prefix="kokorohf-audio8-", ignore_cleanup_errors=True)
         self._client = None
         self._token = token
         self._repo = repo
@@ -213,9 +294,9 @@ class Audio8SpaceRun:
                     self.on_status("Connected to Hugging Face. Continuing Audio8 render…", False)
                 return result
 
-    def render(self, texts, voice, transcript, options):
-        """Yield a clip's results in its original order, even across batches."""
-        self._check_cancel()
+    _normalize_error = staticmethod(_job_error)
+
+    def _validate_reference(self, voice, transcript):
         if not voice or not Path(voice).is_file() or not transcript.strip():
             raise Audio8SpaceError("Audio8 needs a saved reference WAV and its transcript.")
         try:
@@ -227,67 +308,6 @@ class Audio8SpaceRun:
                 f"The Audio8 voice reference is {reference.duration:.1f} seconds. "
                 f"Use a recording of {MAX_REFERENCE_SECONDS} seconds or less with a matching transcript."
             )
-        group = (voice_fingerprint(voice), transcript, tuple(sorted(options.items())))
-        requests = [_Request(text, voice, transcript, dict(options), group, Future()) for text in texts]
-        if not requests:
-            return
-        with self._condition:
-            if self._failure is not None:
-                raise self._failure
-            self._pending.extend(requests)
-            if not self._scheduled:
-                self._scheduled = True
-                self._executor.submit(self._drain)
-            self._condition.notify()
-        for request in requests:
-            audio = request.result.result()
-            self._check_cancel()
-            yield audio
-
-    def _take_batch(self):
-        with self._condition:
-            if not self._pending:
-                self._scheduled = False
-                return []
-            group = self._pending[0].group
-            self._condition.wait_for(
-                lambda: sum(item.group == group for item in self._pending) >= self.batch_size,
-                # Large chapter batches need time for the clip workers to
-                # resolve their references and read the cache. Keep small
-                # previews responsive while allowing large runs to fill.
-                timeout=min(0.5, 0.04 + 0.004 * (self.batch_size - 1)),
-            )
-            batch, remaining = [], []
-            for item in self._pending:
-                if item.group == group and len(batch) < self.batch_size:
-                    batch.append(item)
-                else:
-                    remaining.append(item)
-            self._pending = remaining
-            return batch
-
-    def _drain(self):
-        while batch := self._take_batch():
-            try:
-                self._check_cancel()
-                results = self._render_batch(batch)
-                if len(results) != len(batch):
-                    raise Audio8SpaceError("The Audio8 Space returned the wrong number of segments.")
-            except Exception as exc:
-                error = _job_error(exc)
-                with self._condition:
-                    self._failure = error
-                    batch.extend(self._pending)
-                    self._pending.clear()
-                    self._scheduled = False
-                for item in batch:
-                    item.result.set_exception(error)
-                return
-            for item, audio in zip(batch, results, strict=True):
-                if isinstance(audio, Audio8SpaceError):
-                    item.result.set_exception(audio)
-                else:
-                    item.result.set_result(audio)
 
     def _connect(self):
         import httpx

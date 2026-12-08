@@ -1,12 +1,91 @@
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from types import SimpleNamespace
 import threading
+import time
 
 import numpy as np
 import pytest
 
-from kokoro_hf.engines.audio8_pool import schedule, validate_audio
+from kokoro_hf.engines.audio8_pool import LocalRenderRun, schedule, validate_audio
+
+
+def test_local_worker_coalesces_compatible_segments_and_routes_results(monkeypatch):
+    worker = LocalRenderRun("cuda:0", threading.Event(), batch_size=4)
+    calls = []
+
+    def render(batch):
+        calls.append([(item.text, item.options["top_k"]) for item in batch])
+        return [item.text for item in batch]
+
+    monkeypatch.setattr(worker, "_render_batch", render)
+    requests = [("a short sentence", 50), ("b", 50), ("close in length", 50),
+                ("another line", 50), ("different sampling", 10)]
+    barrier = threading.Barrier(len(requests))
+
+    def submit(request):
+        text, top_k = request
+        barrier.wait(timeout=5)
+        return list(worker.render([text], "voice.wav", "reference words", {"top_k": top_k}))
+
+    try:
+        with ThreadPoolExecutor(max_workers=len(requests)) as executor:
+            assert list(executor.map(submit, requests)) == [[text] for text, _ in requests]
+    finally:
+        worker._executor.shutdown(wait=True)
+        worker.connection.close()
+        worker.child.close()
+        worker.process.close()
+    assert sorted(len(batch) for batch in calls) == [1, 4]
+    assert all(len({top_k for _, top_k in batch}) == 1 for batch in calls)
+
+
+def test_local_gpu_claims_work_even_if_space_starts_first():
+    async def run():
+        claims = []
+
+        def local():
+            time.sleep(0.05)
+            return nullcontext(SimpleNamespace(label="local", batch_size=1))
+
+        def space():
+            return nullcontext(SimpleNamespace(label="space", batch_size=32))
+
+        async def render(jobs, worker):
+            claims.append((worker.label, [job[0] for job in jobs]))
+            await asyncio.sleep(0.04)
+            return [{"clip_id": job[0], "success": True, "results": []} for job in jobs]
+
+        clips = [(str(i), str(i), {}) for i in range(20)]
+        outcomes = await schedule(clips, [("local", local, 1), ("space", space, 32)], render,
+                                  threading.Event(), threading.Event(), local_count=1)
+        assert claims[0] == ("local", ["0"])
+        assert any(label == "space" for label, _ in claims)
+        assert [item["clip_id"] for item in outcomes] == [str(i) for i in range(20)]
+
+    asyncio.run(run())
+
+
+def test_local_pool_uses_full_batches_after_a_slow_cold_start(monkeypatch):
+    from kokoro_hf.engines import audio8_pool
+
+    claims = []
+    clock = iter((0, 60, 60, 65))
+    monkeypatch.setattr(audio8_pool, "time", SimpleNamespace(monotonic=lambda: next(clock)))
+    worker = SimpleNamespace(batch_size=4, clip_window=8)
+
+    async def render(jobs, run):
+        claims.append(len(jobs))
+        return [{"clip_id": job[0], "success": True, "results": []} for job in jobs]
+
+    clips = [(str(i), str(i), {}) for i in range(12)]
+    outcomes = asyncio.run(schedule(
+        clips, [("local", lambda: nullcontext(worker), 8)], render,
+        threading.Event(), threading.Event(), local_count=1,
+    ))
+    assert claims == [4, 8]
+    assert all(item["success"] for item in outcomes)
 
 
 def test_paused_space_wakes_only_with_explicit_opt_in(monkeypatch):
@@ -62,8 +141,13 @@ def test_pool_recovers_in_flight_work_after_the_queue_empties():
     asyncio.run(run())
 
 
-def test_pool_rejects_sustained_high_band_noise():
+@pytest.mark.parametrize("frequency", [6500, 10000])
+def test_pool_rejects_sustained_high_band_noise(frequency):
     time = np.arange(44100) / 44100
     validate_audio(0.1 * np.sin(2 * np.pi * 500 * time))
+    tone = 0.1 * np.sin(2 * np.pi * frequency * time)
+    brief = tone.copy()
+    brief[4410:] = 0
+    validate_audio(brief)
     with pytest.raises(RuntimeError, match="noise burst"):
-        validate_audio(0.1 * np.sin(2 * np.pi * 10000 * time))
+        validate_audio(tone)

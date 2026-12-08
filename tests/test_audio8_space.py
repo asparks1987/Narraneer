@@ -285,7 +285,10 @@ def test_worker_gradio_contract(tmp_path, monkeypatch):
     monkeypatch.setenv("NARRANEER_MAX_BATCH", "32")
     worker = import_module("deploy.space.audio8_worker")
     monkeypatch.setenv("GRADIO_TEMP_DIR", str(tmp_path))
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
     monkeypatch.setattr(torch.cuda, "get_device_name", lambda: "test GPU")
+    monkeypatch.setattr(torch.cuda, "mem_get_info", lambda: (8 * 2**30, 16 * 2**30))
+    monkeypatch.setattr(torch.cuda, "empty_cache", lambda: None)
 
     class Inputs(dict):
         __getattr__ = dict.__getitem__
@@ -385,7 +388,7 @@ def test_worker_gradio_contract(tmp_path, monkeypatch):
         original_decode = Model.decode_audio
         decode_counts = []
         samples = 44100
-        tone = 0.1 * torch.sin(2 * torch.pi * 10000 * torch.arange(samples) / 44100)
+        tone = 0.1 * torch.sin(2 * torch.pi * 6500 * torch.arange(samples) / 44100)
 
         def noisy_then_clean(self, codes):
             decode_counts.append(codes)

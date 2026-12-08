@@ -30,7 +30,7 @@ MAX_BATCH_LIMIT = 512
 
 
 def has_sustained_high_band_noise(waveform):
-    """Detect the sustained high-band burst seen in affected Audio8 renders."""
+    """Detect sustained treble bursts while allowing short sibilants."""
     frame_size = 2048
     window_frames = 20
     frames = len(waveform) // frame_size
@@ -38,14 +38,19 @@ def has_sustained_high_band_noise(waveform):
         return False
     blocks = np.asarray(waveform[:frames * frame_size]).reshape(frames, frame_size)
     spectrum = np.abs(np.fft.rfft(blocks * np.hanning(frame_size), axis=1)) ** 2
-    high_bin = int(np.ceil(7950 * frame_size / RATE))
-    high_fraction = spectrum[:, high_bin:].sum(axis=1) / np.maximum(spectrum.sum(axis=1), 1e-12)
-    loud_high_band = (high_fraction > 0.10) & (np.mean(blocks ** 2, axis=1) > 1e-5)
-    # Ignore brief sibilants. Require at least half of a roughly one-second
-    # window to carry unusually strong high-frequency energy.
-    return bool(np.any(np.convolve(loud_high_band, np.ones(window_frames), mode="valid") >= 10))
+    total_power = np.maximum(spectrum.sum(axis=1), 1e-12)
+    loud = np.mean(blocks ** 2, axis=1) > 1e-5
+    window = np.ones(window_frames)
+    # The 5–8 kHz screech can pass the upper-band check. Require stronger,
+    # more sustained energy for the lower cutoff to distinguish speech.
+    for cutoff, fraction, count in ((7950, 0.10, 10), (5000, 0.30, 14)):
+        start = int(np.ceil(cutoff * frame_size / RATE))
+        band = spectrum[:, start:].sum(axis=1) / total_power
+        if np.any(np.convolve(loud & (band > fraction), window, mode="valid") >= count):
+            return True
+    return False
 # Increment when publishing changes to the bundled runtime files.
-DEPLOYMENT_REVISION = 6
+DEPLOYMENT_REVISION = 7
 RUNTIME_FILES = ("app.py", "audio8_worker.py", "requirements.txt")
 
 
@@ -254,10 +259,9 @@ def add_audio8_endpoints():
                     if not complete or length == 0:
                         items.append({"error": "token_limit" if not complete else "empty_audio"})
                         continue
-                    wav = Path(directory) / f"{wav_index}.wav"
-                    sf.write(wav, waveform[:length], RATE, subtype="FLOAT")
-                    bundle.write(wav, wav.name)
-                    wav.unlink()
+                    wav = BytesIO()
+                    sf.write(wav, waveform[:length], RATE, format="WAV", subtype="FLOAT")
+                    bundle.writestr(f"{wav_index}.wav", wav.getvalue())
                     items.append({"wav_index": wav_index, "samples": length})
                     wav_index += 1
             path = save_file_to_cache(str(archive), scratch or files.GRADIO_CACHE) if wav_index else None

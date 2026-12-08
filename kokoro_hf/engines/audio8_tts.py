@@ -344,6 +344,8 @@ class Audio8Model(ModelBase):
         return Synthesis(self._engine.generate_segment(text, voice, transcript, speed, lang_code), [])
 
     def iter_space_synthesis(self, texts, config):
+        from kokoro_hf.engines.audio8_pool import validate_audio
+
         voice = config.get("voice")
         transcript = self._engine.resolve_voice_transcript(voice)
         options = {key: config.get(key, default) for key, default in (
@@ -355,10 +357,7 @@ class Audio8Model(ModelBase):
             while start < len(texts):
                 end = start + run.batch_size
                 for audio in run.render(texts[start:end], voice, transcript, options):
-                    if config.get("render_location") == "pool":
-                        from kokoro_hf.engines.audio8_pool import validate_audio
-
-                        validate_audio(audio)
+                    validate_audio(audio)
                     yield Synthesis(audio, [])
                 start = end
 
@@ -591,9 +590,9 @@ class Audio8Engine(EngineRunner):
             "fast_cuda_matmul": config.get("fast_cuda_matmul", False),
         }
         if config.get("render_location") == "space":
-            extra["space_audio_revision"] = 2
+            extra["space_audio_revision"] = 3
         if config.get("render_location") == "pool":
-            extra["pool_audio_revision"] = 1
+            extra["pool_audio_revision"] = 2
         return extra
 
     def warm_reference_codes(self, project_dir: Optional[str]) -> None:
@@ -689,15 +688,7 @@ class Audio8Engine(EngineRunner):
         try:
             primary, processor = self._local_model()
             with _acquire_model(primary) as model:
-                probe = processor(
-                    text="x", reference_audio=ref_wav_path, reference_text=ref_transcript,
-                    return_tensors="pt",
-                )
-                probe = _move_inputs_to_device(probe, _model_device)
-                codes, code_lengths = model.encode_audio(
-                    probe["reference_audio_values"], probe["reference_audio_lengths"],
-                )
-                trimmed = codes[0, :, : int(code_lengths[0])].detach().cpu().numpy().astype(np.int64)
+                trimmed = self._encode_reference(model, processor, ref_wav_path, ref_transcript)
             ensure_private_dir(cache_dir, fallback=False)
             np.save(cache_path, trimmed)
         except Exception as e:
@@ -705,21 +696,50 @@ class Audio8Engine(EngineRunner):
             return None
         return cache_path
 
+    @staticmethod
+    def _encode_reference(model, processor, voice, transcript):
+        probe = processor(text="x", reference_audio=voice, reference_text=transcript, return_tensors="pt")
+        probe = _move_inputs_to_device(probe, _model_device)
+        codes, lengths = model.encode_audio(probe["reference_audio_values"], probe["reference_audio_lengths"])
+        return codes[0, :, :int(lengths[0])].detach().cpu().numpy().astype(np.int64)
+
     @_local_render()
     def generate_segments_batch(self, texts, ref_wav_path: str, ref_transcript: str,
-                                speed: float, lang_code: str, *, require_finished=False) -> list[np.ndarray]:
+                                speed: float, lang_code: str, *, require_finished=False,
+                                reference_cache=None, timings=None) -> list[np.ndarray]:
         """Generate compatible pieces in one Audio8 batch on one replica."""
         texts = list(texts)
         if not texts:
             return []
+        start = time.monotonic()
         primary, processor = self._local_model()
+        if timings is not None:
+            timings["model"] += time.monotonic() - start
         cached_codes_path = (
             self._reference_codes_path(ref_wav_path, ref_transcript)
             if self.cache_reference_codes else None
         )
         outputs = []
         with _acquire_model(primary) as model:
-            if cached_codes_path:
+            start = time.monotonic()
+            if reference_cache is not None and ref_wav_path and ref_transcript:
+                import torch
+                key = (voice_fingerprint(ref_wav_path), ref_transcript)
+                codes = reference_cache.get(key)
+                if codes is None:
+                    precision = torch.get_float32_matmul_precision()
+                    try:
+                        torch.set_float32_matmul_precision("highest")
+                        codes = self._encode_reference(model, processor, ref_wav_path, ref_transcript)
+                    finally:
+                        torch.set_float32_matmul_precision(precision)
+                    reference_cache[key] = codes
+                    if len(reference_cache) > 8:
+                        reference_cache.popitem(last=False)
+                reference_cache.move_to_end(key)
+                inputs = processor(text=texts, reference_codes=[codes] * len(texts),
+                                   reference_text=ref_transcript, return_tensors="pt")
+            elif cached_codes_path:
                 inputs = processor(
                     text=texts, reference_codes=cached_codes_path,
                     reference_text=ref_transcript or None, return_tensors="pt",
@@ -731,20 +751,35 @@ class Audio8Engine(EngineRunner):
                     reference_text=ref_transcript or None, return_tensors="pt",
                 )
             inputs = _move_inputs_to_device(inputs, _model_device)
+            if timings is not None:
+                timings["prepare"] += time.monotonic() - start
+            start = time.monotonic()
             options = dict(max_new_tokens=self.max_new_tokens, temperature=self.temperature,
                            top_p=self.top_p, top_k=self.top_k)
             if require_finished:
-                result = model.generate(**inputs, **options, return_dict_in_generate=True)
+                import torch
+                try:
+                    result = model.generate(**inputs, **options, return_dict_in_generate=True)
+                finally:
+                    torch.set_float32_matmul_precision("highest")
+                    # The pinned model allocates fresh KV caches on each call.
+                    # Release these before decoding or retrying a smaller batch.
+                    for module in model.modules():
+                        if getattr(module, "kv_cache", None) is not None:
+                            module.kv_cache = None
                 if not result.finished.all().item():
                     raise RuntimeError("Audio8 reached the token limit. Try a shorter segment.")
-                import torch
-                torch.set_float32_matmul_precision("highest")
+                if timings is not None:
+                    timings["generate"] += time.monotonic() - start
+                start = time.monotonic()
                 waveforms, lengths = model.decode_audio(result.codes)
             else:
                 waveforms, lengths, _codes = model.generate_audio(**inputs, **options)
             for index in range(len(texts)):
                 audio = waveforms[index, : lengths[index]].detach().cpu().numpy()
                 outputs.append(np.asarray(audio, dtype=np.float32).reshape(-1))
+            if timings is not None:
+                timings["decode"] += time.monotonic() - start
         return outputs
 
     @_local_render()
