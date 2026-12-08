@@ -48,6 +48,7 @@ class HuggingFaceSetupDialog(QDialog):
         self.token.setPlaceholderText("Saved token" if self._saved else "Paste your Hugging Face token")
         self.space = QLineEdit(repo.split("/", 1)[-1])
         self.hardware = QComboBox()
+        self.hardware.addItem("NVIDIA T4 Small (paid)", hf_setup.T4_SMALL)
         self.hardware.addItem("ZeroGPU", hf_setup.ZERO_GPU)
         self.hardware.addItem("Dedicated GPU (select in browser)", None)
         fields.addRow("Hugging Face token", self.token)

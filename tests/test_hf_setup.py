@@ -182,11 +182,10 @@ def test_managed_space_updates_when_worker_changes(state, monkeypatch):
     assert hf_setup.load_state()["worker_fingerprint"] == "new"
 
 
-def test_default_requests_zerogpu_at_creation(state):
+def test_default_requests_t4_small_at_creation(state):
     api = Hub()
-    api.runtime.hardware = api.runtime.requested_hardware = hf_setup.ZERO_GPU
     hf_setup.provision(TOKEN, "renderer", threading.Event(), lambda _: None, api=api, probe=lambda *_: None)
-    assert api.created[0][1]["space_hardware"] == hf_setup.ZERO_GPU
+    assert api.created[0][1]["space_hardware"] == hf_setup.T4_SMALL
 
 
 def test_t4_setup_waits_for_manual_hardware_selection(state):
@@ -217,7 +216,8 @@ def test_creation_denial_provides_actionable_feedback(state, code, reason, messa
 
     api.create_repo = deny
     with pytest.raises(hf_setup.SetupError, match=message) as error:
-        hf_setup.provision(TOKEN, "renderer", threading.Event(), lambda _: None, api=api)
+        hf_setup.provision(TOKEN, "renderer", threading.Event(), lambda _: None,
+                           new_hardware=hf_setup.ZERO_GPU, api=api)
     assert error.value.link == link
     assert TOKEN not in str(error.value)
     assert not state.exists() and not api.uploads

@@ -5,12 +5,14 @@ import json
 import os
 from pathlib import Path
 import textwrap
+from threading import Lock
 from time import perf_counter
 from zipfile import ZipFile
 
 import platform
 from tempfile import TemporaryDirectory
 import gradio as gr
+import numpy as np
 import soundfile as sf
 import torch
 from gradio.processing_utils import save_file_to_cache
@@ -25,6 +27,23 @@ MAX_UPLOAD = 32 * 1024 * 1024
 PROTOCOL = 3
 DEFAULT_MAX_BATCH = 128
 MAX_BATCH_LIMIT = 512
+
+
+def has_sustained_high_band_noise(waveform):
+    """Detect the sustained high-band burst seen in affected Audio8 renders."""
+    frame_size = 2048
+    window_frames = 20
+    frames = len(waveform) // frame_size
+    if frames < window_frames:
+        return False
+    blocks = np.asarray(waveform[:frames * frame_size]).reshape(frames, frame_size)
+    spectrum = np.abs(np.fft.rfft(blocks * np.hanning(frame_size), axis=1)) ** 2
+    high_bin = int(np.ceil(7950 * frame_size / RATE))
+    high_fraction = spectrum[:, high_bin:].sum(axis=1) / np.maximum(spectrum.sum(axis=1), 1e-12)
+    loud_high_band = (high_fraction > 0.10) & (np.mean(blocks ** 2, axis=1) > 1e-5)
+    # Ignore brief sibilants. Require at least half of a roughly one-second
+    # window to carry unusually strong high-frequency energy.
+    return bool(np.any(np.convolve(loud_high_band, np.ones(window_frames), mode="valid") >= 10))
 # Increment when publishing changes to the bundled runtime files.
 DEPLOYMENT_REVISION = 6
 RUNTIME_FILES = ("app.py", "audio8_worker.py", "requirements.txt")
@@ -83,6 +102,7 @@ def add_audio8_endpoints():
         MODEL, revision=REVISION, trust_remote_code=True, torch_dtype=dtype,
     ).to(device).eval()
     model.load_codec(device=device, dtype=dtype)
+    model_lock = Lock()
     print("Audio8 ready.", flush=True)
 
     with gr.Group(visible=False):
@@ -101,11 +121,12 @@ def add_audio8_endpoints():
 
     @torch.inference_mode()
     def encode(audio_values, audio_lengths):
-        try:
-            return encode_reference(audio_values, audio_lengths)
-        finally:
-            if device == "cuda":
-                torch.cuda.empty_cache()
+        with model_lock:
+            try:
+                return encode_reference(audio_values, audio_lengths)
+            finally:
+                if device == "cuda":
+                    torch.cuda.empty_cache()
 
     def encode_reference(audio_values, audio_lengths):
         start = perf_counter()
@@ -147,15 +168,17 @@ def add_audio8_endpoints():
 
     @torch.inference_mode()
     def infer(inputs, options):
-        try:
-            return generate_audio(inputs, options)
-        finally:
-            # Release the batch's KV tensors while keeping the weights loaded.
-            for module in model.modules():
-                if getattr(module, "kv_cache", None) is not None:
-                    module.kv_cache = None
-            if device == "cuda":
-                torch.cuda.empty_cache()
+        # Gradio queue limits do not protect every invocation path. Keep
+        # inference and cache cleanup in the same exclusive model section.
+        with model_lock:
+            try:
+                return generate_audio(inputs, options)
+            finally:
+                for module in model.modules():
+                    if getattr(module, "kv_cache", None) is not None:
+                        module.kv_cache = None
+                if device == "cuda":
+                    torch.cuda.empty_cache()
 
     def generate_audio(inputs, options):
         start = perf_counter()
@@ -173,7 +196,7 @@ def add_audio8_endpoints():
         seconds = perf_counter() - start
         return waveforms, lengths.tolist(), generated.finished.tolist(), seconds, name
 
-    def infer_pieces(pieces, codes, text, options, batch_sizes=None):
+    def infer_pieces(pieces, codes, text, options, batch_sizes=None, *, retry_noise=True):
         """Keep the advertised batch limit high while adapting to actual VRAM."""
         inputs = processor(text=pieces, reference_codes=[codes] * len(pieces),
                            reference_text=text, return_tensors="pt")
@@ -188,15 +211,25 @@ def add_audio8_endpoints():
         else:
             if batch_sizes is not None:
                 batch_sizes.append(len(pieces))
-            for waveform, length, complete in zip(waveforms, lengths, finished):
+            for piece, waveform, length, complete in zip(pieces, waveforms, lengths, finished, strict=True):
+                if complete and has_sustained_high_band_noise(waveform[:length]):
+                    if retry_noise:
+                        for audio, samples, finished_retry, elapsed, retry_gpu in infer_pieces(
+                            [piece], codes, text, {**options, "fast_cuda_matmul": False},
+                            batch_sizes, retry_noise=False,
+                        ):
+                            yield audio, samples, finished_retry, elapsed + seconds / len(pieces), retry_gpu
+                    else:
+                        yield waveform, None, True, seconds / len(pieces), gpu
+                    continue
                 yield waveform, length, complete, seconds / len(pieces), gpu
             return
 
         # The exception traceback can retain CUDA tensors from the failed
         # call. Leave the handler before attempting either smaller batch.
         midpoint = len(pieces) // 2
-        yield from infer_pieces(pieces[:midpoint], codes, text, options, batch_sizes)
-        yield from infer_pieces(pieces[midpoint:], codes, text, options, batch_sizes)
+        yield from infer_pieces(pieces[:midpoint], codes, text, options, batch_sizes, retry_noise=retry_noise)
+        yield from infer_pieces(pieces[midpoint:], codes, text, options, batch_sizes, retry_noise=retry_noise)
 
     def render_batch(pieces, settings_value, key, state, *, scratch=None):
         if state is None or key not in state:
@@ -215,6 +248,9 @@ def add_audio8_endpoints():
             with ZipFile(archive, "w") as bundle:
                 for waveform, length, complete, elapsed, gpu in infer_pieces(pieces, codes, text, options, batch_sizes):
                     seconds += elapsed
+                    if length is None:
+                        items.append({"error": "audio_artifact"})
+                        continue
                     if not complete or length == 0:
                         items.append({"error": "token_limit" if not complete else "empty_audio"})
                         continue
@@ -282,9 +318,9 @@ def add_audio8_endpoints():
         chapter_text = gr.Textbox(label="Chapter manuscript", lines=14,
                                   placeholder="Paste a chapter or passage here…", elem_id="chapter-manuscript")
         with gr.Accordion("Rendering controls", open=True):
-            batch_control = gr.Slider(1, max_batch, value=min(128, max_batch), step=1,
+            batch_control = gr.Slider(1, max_batch, value=min(DEFAULT_MAX_BATCH, max_batch), step=1,
                                       label="Segments per GPU batch",
-                                      info="Default 128. The worker splits a batch automatically if VRAM is full.")
+                                      info="Default 128, subject to the Space limit. The worker splits a batch if VRAM is full.")
             with gr.Row():
                 max_tokens = gr.Slider(1, 2048, value=1024, step=1, label="Max new tokens")
                 temperature = gr.Slider(0.1, 2.0, value=0.8, label="Temperature")

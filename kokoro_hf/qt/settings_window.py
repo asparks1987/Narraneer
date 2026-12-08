@@ -184,7 +184,9 @@ class SettingsWindow(QDialog):
             schema = engine_registry.get_config_schema(engine_id)
             name = engine_registry.get_display_name(engine_id)
             fields = [dataclasses.replace(f, group=name) for f in per_engine_fields(schema)
-                      if spec.is_program_field(f) and f.type != ConfigFieldType.TEXT]
+                      if spec.is_program_field(f) and (f.type != ConfigFieldType.TEXT or f.key in {
+                          "pool_spaces", "pool_wake_spaces",
+                      })]
             if not fields:
                 continue
             form = SchemaFormWidget(fields, self.app.engine_settings(engine_id))

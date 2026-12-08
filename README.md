@@ -33,13 +33,20 @@ If CUDA is unavailable, Narraneer continues to work on CPU. The application does
 
 For faster rendering, connect a private Gradio Space under **Options → Hugging Face Space**. A Hugging Face token with permission to create or update Spaces is required when provisioning a new one. Cloud rendering sends the selected text, reference WAV, and reference transcript to that Space.
 
-The bundled Space application is in [`deploy/space`](deploy/space/README.md). It runs Audio8 on the GPU tier selected in Hugging Face, including higher dedicated tiers. The dedicated worker accepts 128 segments per request by default and supports up to 512 when configured:
+The bundled Space application is in [`deploy/space`](deploy/space/README.md). New Space setup defaults to the paid NVIDIA T4 Small tier. The dedicated worker accepts 128 segments per request by default and supports up to 512 when configured:
 
 ```text
 Settings → Variables and secrets → NARRANEER_MAX_BATCH=256
 ```
 
-**Space Batch Size** now defaults to 128 in the desktop and browser studio. The desktop uses the lower of its setting and the limit advertised by the running Space. The dedicated worker splits batches when VRAM is full; ZeroGPU keeps its separate 16-segment limit.
+**Space Batch Size** defaults to 16 in the desktop and 128 in the dedicated browser studio. The desktop uses the lower of its setting and the advertised Space limit. The dedicated worker splits batches when VRAM is full and retries segments where it detects sustained high-frequency noise. ZeroGPU keeps its separate 16-segment limit.
+
+For timeline batch rendering, open **Options → Settings → Performance** and
+select **GPU Pool (clip batches)** for Audio8. Enable local CUDA GPUs and enter
+comma-separated private Space IDs such as `your-account/book-render`. A Space
+must be listed in both **Private Spaces** and **Automatically Wake** for the
+pool to start it. Waking a paid Space may incur charges. Narraneer distributes
+unfinished clips among ready workers and retains the timeline order.
 
 The desktop no longer silently overwrites an existing Space during normal connection or rendering. Update the Space deliberately from the `deploy/space` subproject when you want to publish a reviewed worker change.
 

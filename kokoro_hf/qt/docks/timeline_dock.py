@@ -1253,7 +1253,7 @@ class TimelineDock(QDockWidget):
                         {"clip_id": cid, "success": False, "results": [], "error": str(e), "cancelled": False}
                         for cid, _text, _cfg in group
                     ]
-                if group[0][2].get("render_location") == "space":
+                if group[0][2].get("render_location") in {"space", "pool"}:
                     for outcome in group_outcomes:
                         outcome["space"] = True
                 with self._batch_progress_lock:

@@ -1447,7 +1447,7 @@ class QtTTSApp(SubprojectsMixin, QMainWindow):
             "trim_silence": gen_state["trim_silence"],
             "lexicon": self.settings.get("lexicon", {}),
         }
-        if engine.get("render_location") == "space" and self.project_dir:
+        if engine.get("render_location") in {"space", "pool"} and self.project_dir:
             config["project_dir"] = self.project_dir
         if self.settings_dock.apply_fx_enabled():
             config.update(self.fx_dock.project_fx_state())

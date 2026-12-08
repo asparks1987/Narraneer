@@ -50,7 +50,8 @@
       <li>Sign in to Hugging Face and create an <a href="https://huggingface.co/settings/tokens">access token</a>
         that can access your private renderer. Creating a Space and uploading the worker require write access.</li>
       <li>Paste it into the Narraneer setup dialog. Enter the name of an existing private Narraneer renderer
-        to reconnect, or pick <strong>ZeroGPU</strong> for a new Space and choose <strong>Set up Space</strong>.
+        to reconnect, or choose hardware for a new Space. The default is the paid <strong>NVIDIA T4 Small</strong> tier.
+        Select <strong>Set up Space</strong> to continue.
         The default name is <code>narraneer-render</code>.</li>
       <li>Wait for the build and health check to finish. You can select <strong>Continue locally</strong>
         and return to <strong>Options → Hugging Face Space</strong> later. <strong>Disconnect</strong>
@@ -64,6 +65,15 @@
       <strong>Dedicated GPU (select in browser)</strong>, select your tier in your Space settings,
       and retry setup. The desktop sends the selected text, reference WAV,
       and transcript to your private Space. Editing and assembling the export happen on your PC.</p>
+  </section>
+  <section id="gpu-pool">
+    <h2>Combine GPUs for timeline rendering</h2>
+    <p>Open <strong>Options → Settings → Performance</strong> and select
+      <strong>GPU Pool (clip batches)</strong> for Audio8. Enable local CUDA GPUs
+      if desired and enter private Spaces as comma-separated <code>owner/space</code> IDs.</p>
+    <p>The <strong>Automatically Wake</strong> list starts empty. Add only the Spaces
+      you want Narraneer to start. Starting paid hardware may incur charges.
+      Narraneer distributes unfinished clips among ready workers and restores timeline order.</p>
   </section>
   <section id="audiobook">
     <h2>Turn an EPUB into an audiobook</h2>

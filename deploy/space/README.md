@@ -52,8 +52,8 @@ hf upload asparks3410/Narraneer . . --repo-type=space --exclude ".cache/**" ".en
 
 ## Desktop batch size
 
-The dedicated worker and browser page default to 128 segments per request. The
-desktop Audio8 Space Batch Size also defaults to 128. To tune
+The dedicated worker and browser default to 128 segments per request. The
+desktop defaults to 16 for its T4 Small starting profile. To tune
 that limit for the selected hardware, add the Space variable
 `NARRANEER_MAX_BATCH` in **Settings > Variables and secrets** (for example,
 `256`). The dedicated worker accepts values from 1 to 512. After the Space

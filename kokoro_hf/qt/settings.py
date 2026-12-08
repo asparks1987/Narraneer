@@ -63,9 +63,11 @@ def migrate_engine_settings(settings: dict, engine_ids=None) -> dict:
             audio8["gpu_batch_size"] = 0
         settings["audio8_auto_batch_migrated"] = True
     if not settings.get("audio8_space_batch_128_migrated"):
+        from kokoro_hf.engines.audio8_hf import DEFAULT_SPACE_BATCH
+
         audio8 = engines.get("audio8")
         if isinstance(audio8, dict) and audio8.get("space_batch_size") == 1:
-            audio8["space_batch_size"] = 128
+            audio8["space_batch_size"] = DEFAULT_SPACE_BATCH
         settings["audio8_space_batch_128_migrated"] = True
     if not flat:
         return settings

@@ -170,6 +170,11 @@ class ConversionMixin:
         os.makedirs(config["out_dir"], exist_ok=True)
         if not config.get("_audio8_space_run"):
             self.cancel_event.clear()
+        executor = config.pop("_clip_executor", None)
+        if executor is not None:
+            return await asyncio.get_running_loop().run_in_executor(
+                executor, self.process_chunk_task, (index, text, config), progress_callback,
+            )
         return await asyncio.to_thread(self.process_chunk_task, (index, text, config), progress_callback)
 
     async def generate_dirty_clips(self, clips_with_configs, progress_callback=None):

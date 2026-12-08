@@ -24,7 +24,7 @@ from huggingface_hub import CommitOperationAdd, HfApi, get_token, login
 from huggingface_hub.errors import RepositoryNotFoundError
 
 from kokoro_hf.engines.hf_setup import (
-    DEPLOY_DIR, LEGACY_SPACE_NAME, SPACE_NAME, ZERO_GPU,
+    DEPLOY_DIR, LEGACY_SPACE_NAME, SPACE_NAME, T4_SMALL, ZERO_GPU,
     SetupError, _validated_name, create_renderer_space,
 )
 
@@ -48,10 +48,10 @@ def retry_connection(action):
 
 def smoke_test(repo=None, *, dedicated=False):
     import soundfile as sf
-    from kokoro_hf.engines.audio8_hf import Audio8SpaceRun
+    from kokoro_hf.engines.audio8_hf import Audio8SpaceRun, DEFAULT_SPACE_BATCH
 
     reference_text = "The remote renderer is ready. This synthetic recording checks voice cloning and pacing."
-    with Audio8SpaceRun(threading.Event(), batch_size=128 if dedicated else 2, repo=repo) as run:
+    with Audio8SpaceRun(threading.Event(), batch_size=DEFAULT_SPACE_BATCH if dedicated else 2, repo=repo) as run:
         run._connect()
         if dedicated:
             print(f"Audio8 dedicated Space health check passed. Worker accepts "
@@ -77,8 +77,8 @@ def main():
     parser.add_argument("--existing", action="store_true", help="Update the existing Space only.")
     parser.add_argument("--smoke", action="store_true", help="Test the published worker without uploading.")
     parser.add_argument("--space", help="Space name within your Hugging Face account.")
-    parser.add_argument("--hardware", choices=("zerogpu", "t4"), default="zerogpu",
-                        help="Hardware for a new Space. The t4 option lets you select a dedicated tier in the browser.")
+    parser.add_argument("--hardware", choices=("t4", "zerogpu", "dedicated"), default="t4",
+                        help="New Space hardware. T4 Small is the paid default. Use dedicated to select another tier in the browser.")
     args = parser.parse_args()
     api = HfApi()
     if not get_token():
@@ -114,12 +114,12 @@ def main():
         if info is None:
             if args.existing or args.check:
                 raise RuntimeError(f"Cannot find {repo} using this login. Verify the Space and token permissions.") from None
-            create_renderer_space(api, repo, get_token(), ZERO_GPU if args.hardware == "zerogpu" else None)
+            create_renderer_space(api, repo, get_token(), {"t4": T4_SMALL, "zerogpu": ZERO_GPU}.get(args.hardware))
             info = retry_connection(lambda: api.space_info(repo, timeout=12))
     runtime = info.runtime or retry_connection(lambda: api.get_space_runtime(repo))
     hardware = runtime.requested_hardware or runtime.hardware
     if (not info.private or info.sdk != "gradio"
-            or not hardware or (args.hardware == "t4" and hardware.startswith("cpu-"))):
+            or not hardware or hardware.startswith("cpu-")):
         raise RuntimeError(f"{repo} must be a private Gradio Space. Select your GPU tier or ZeroGPU at "
                            f"https://huggingface.co/spaces/{repo}/settings and rerun setup.")
     files = {entry.rfilename for entry in info.siblings or []}

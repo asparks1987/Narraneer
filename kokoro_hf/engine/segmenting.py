@@ -132,7 +132,7 @@ def _cuts(text, config):
     n = len(tokens)
     target = target_words(config)
     hard_limit = math.floor(target * HARD_LIMIT_FACTOR)
-    if config.get("engine_id") == "audio8" and config.get("render_location") == "space":
+    if config.get("engine_id") == "audio8" and config.get("render_location") in {"space", "pool"}:
         # Keep long passages in smaller inference segments while leaving the
         # original timeline clip intact. The desktop can still batch segments.
         hard_limit = min(hard_limit, 40)

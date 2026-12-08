@@ -35,6 +35,7 @@ from __future__ import annotations
 import os
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from typing import Optional
 
@@ -47,10 +48,11 @@ from kokoro_hf.engines.base import (
     BackendHooksMixin, ConfigField, ConfigFieldType, EngineCapabilities, Synthesis, common_fields,
 )
 from kokoro_hf.engines.registry import register_engine
-from kokoro_hf.engines.audio8_hf import Audio8SpaceRun, MAX_SPACE_BATCH
+from kokoro_hf.engines.audio8_hf import Audio8SpaceRun, DEFAULT_SPACE_BATCH, MAX_SPACE_BATCH
 from kokoro_hf.engines.voice_store import ReferenceStore
 
 TTS_MODEL_ID = "Audio8/Audio8-TTS-Preview-0.6b"
+_model_revision = None
 SAMPLE_RATE = 44100
 # Worker threads handle queueing, reference-code preparation, file I/O and
 # post-processing. Expose the machine's logical CPU count instead of the old
@@ -162,10 +164,10 @@ def _resolve_device(device=None):
     import torch
 
     requested = str(device or "auto").lower()
-    if requested == "cuda":
+    if requested == "cuda" or requested.startswith("cuda:"):
         if not torch.cuda.is_available():
             raise RuntimeError("Audio8 was configured for CUDA, but torch reports no CUDA device.")
-        return torch.device("cuda")
+        return torch.device(requested)
     if requested == "auto" and torch.cuda.is_available():
         return torch.device("cuda")
     return torch.device("cpu")
@@ -175,9 +177,10 @@ def _automatic_gpu_batch_size(device=None):
     """Choose a conservative throughput target from installed CUDA memory."""
     import torch
 
-    if _resolve_device(device).type != "cuda":
+    resolved = _resolve_device(device)
+    if resolved.type != "cuda":
         return 1
-    memory_gib = torch.cuda.get_device_properties(torch.cuda.current_device()).total_memory / (1024 ** 3)
+    memory_gib = torch.cuda.get_device_properties(resolved).total_memory / (1024 ** 3)
     if memory_gib >= 16:
         return 8
     if memory_gib >= 7:
@@ -229,12 +232,13 @@ def _get_model(device=None, on_status=None):
 
 def _from_pretrained_cached_first(loader, on_status=None):
     """Avoid Hub metadata requests when the local Audio8 cache is complete."""
+    revision = {"revision": _model_revision} if _model_revision else {}
     try:
-        return loader.from_pretrained(TTS_MODEL_ID, trust_remote_code=True, local_files_only=True)
+        return loader.from_pretrained(TTS_MODEL_ID, trust_remote_code=True, local_files_only=True, **revision)
     except OSError:
         if on_status:
             on_status("Audio8: cached files incomplete; downloading missing files…", False)
-        return loader.from_pretrained(TTS_MODEL_ID, trust_remote_code=True)
+        return loader.from_pretrained(TTS_MODEL_ID, trust_remote_code=True, **revision)
 
 
 def _load_model_instance(auto_model, target_device, on_status=None):
@@ -347,9 +351,16 @@ class Audio8Model(ModelBase):
             ("fast_cuda_matmul", False),
         )}
         with self._engine.space_run(config) as run:
-            for start in range(0, len(texts), run.batch_size):
-                for audio in run.render(texts[start:start + run.batch_size], voice, transcript, options):
+            start = 0
+            while start < len(texts):
+                end = start + run.batch_size
+                for audio in run.render(texts[start:end], voice, transcript, options):
+                    if config.get("render_location") == "pool":
+                        from kokoro_hf.engines.audio8_pool import validate_audio
+
+                        validate_audio(audio)
                     yield Synthesis(audio, [])
+                start = end
 
     def synthesize_batch(self, texts, voice, speed, lang_code, params):
         transcript = self._engine.resolve_voice_transcript(voice)
@@ -421,7 +432,7 @@ class Audio8Engine(EngineRunner):
         if existing is not None:
             yield existing
             return
-        with Audio8SpaceRun(self.cancel_event, config.get("space_batch_size", 1), self.on_status) as run:
+        with Audio8SpaceRun(self.cancel_event, config.get("space_batch_size", DEFAULT_SPACE_BATCH), self.on_status) as run:
             yield run
 
     async def generate_preview(self, text, voice, speed, output_path, extra_config=None, **kwargs):
@@ -435,6 +446,11 @@ class Audio8Engine(EngineRunner):
             return await super().generate_preview(text, voice, speed, output_path, config, **kwargs)
 
     async def generate_dirty_clips(self, clips_with_configs, progress_callback=None):
+        if clips_with_configs and clips_with_configs[0][2].get("render_location") == "pool":
+            from kokoro_hf.engines.audio8_pool import render_pool
+
+            self.cancel_event.clear()
+            return await render_pool(self, clips_with_configs, super().generate_dirty_clips, progress_callback)
         if not clips_with_configs or clips_with_configs[0][2].get("render_location") != "space":
             with _local_render():
                 if not clips_with_configs:
@@ -449,11 +465,16 @@ class Audio8Engine(EngineRunner):
                 return await super().generate_dirty_clips(items, progress_callback)
         self.cancel_event.clear()
         with self.space_run(clips_with_configs[0][2]) as run:
-            # Leave enough clip workers available to fill a single GPU batch.
-            items = [(cid, text, {**config, "_audio8_space_run": run,
-                                  "num_threads": max(run.batch_size, config.get("num_threads") or 1)})
-                     for cid, text, config in clips_with_configs]
-            return await super().generate_dirty_clips(items, progress_callback)
+            first_config = clips_with_configs[0][2]
+            workers = min(len(clips_with_configs), MAX_SPACE_BATCH,
+                          max(run.batch_size, first_config.get("num_threads") or 1))
+            # Clip workers block while awaiting the Space. A shared asyncio
+            # pool can run out of workers before one GPU request fills.
+            with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="audio8-space-clip") as executor:
+                items = [(cid, text, {**config, "_audio8_space_run": run,
+                                      "_clip_executor": executor, "num_threads": workers})
+                         for cid, text, config in clips_with_configs]
+                return await super().generate_dirty_clips(items, progress_callback)
 
     async def _process_text_async(self, text, config):
         if config.get("render_location") != "space":
@@ -570,7 +591,9 @@ class Audio8Engine(EngineRunner):
             "fast_cuda_matmul": config.get("fast_cuda_matmul", False),
         }
         if config.get("render_location") == "space":
-            extra["space_audio_revision"] = 1
+            extra["space_audio_revision"] = 2
+        if config.get("render_location") == "pool":
+            extra["pool_audio_revision"] = 1
         return extra
 
     def warm_reference_codes(self, project_dir: Optional[str]) -> None:
@@ -684,7 +707,7 @@ class Audio8Engine(EngineRunner):
 
     @_local_render()
     def generate_segments_batch(self, texts, ref_wav_path: str, ref_transcript: str,
-                                speed: float, lang_code: str) -> list[np.ndarray]:
+                                speed: float, lang_code: str, *, require_finished=False) -> list[np.ndarray]:
         """Generate compatible pieces in one Audio8 batch on one replica."""
         texts = list(texts)
         if not texts:
@@ -708,10 +731,17 @@ class Audio8Engine(EngineRunner):
                     reference_text=ref_transcript or None, return_tensors="pt",
                 )
             inputs = _move_inputs_to_device(inputs, _model_device)
-            waveforms, lengths, _codes = model.generate_audio(
-                **inputs, max_new_tokens=self.max_new_tokens,
-                temperature=self.temperature, top_p=self.top_p, top_k=self.top_k,
-            )
+            options = dict(max_new_tokens=self.max_new_tokens, temperature=self.temperature,
+                           top_p=self.top_p, top_k=self.top_k)
+            if require_finished:
+                result = model.generate(**inputs, **options, return_dict_in_generate=True)
+                if not result.finished.all().item():
+                    raise RuntimeError("Audio8 reached the token limit. Try a shorter segment.")
+                import torch
+                torch.set_float32_matmul_precision("highest")
+                waveforms, lengths = model.decode_audio(result.codes)
+            else:
+                waveforms, lengths, _codes = model.generate_audio(**inputs, **options)
             for index in range(len(texts)):
                 audio = waveforms[index, : lengths[index]].detach().cpu().numpy()
                 outputs.append(np.asarray(audio, dtype=np.float32).reshape(-1))
@@ -797,7 +827,7 @@ class Audio8Engine(EngineRunner):
         project's own refs (grill TB7, revised: derived data lives in this
         machine's cache, so a flag written on another machine is ignored)."""
         _index, _text, config = chunk_data
-        if config.get("render_location") == "space":
+        if config.get("render_location") == "space" or config.get("_audio8_space_run") is not None:
             with self.space_run(config) as run:
                 return super().process_chunk_task(
                     (_index, _text, {**config, "_audio8_space_run": run}), progress_callback,
@@ -865,10 +895,17 @@ class Audio8BackendAdapter(BackendHooksMixin):
             # logical CPU count.
             *common_fields(max_threads=AUDIO8_MAX_THREADS, pitch=False),
             ConfigField("render_location", "Render Location", ConfigFieldType.CHOICE,
-                        default="local", choices=[("Local", "local"), ("Hugging Face Space", "space")],
+                        default="local", choices=[("Local", "local"), ("Hugging Face Space", "space"),
+                                                  ("GPU Pool (clip batches)", "pool")],
                         group="Advanced"),
+            ConfigField("pool_local_gpus", "Pool: Use All Local CUDA GPUs", ConfigFieldType.BOOL,
+                        default=True, group="Advanced"),
+            ConfigField("pool_spaces", "Pool: Private Spaces (comma-separated)", ConfigFieldType.TEXT,
+                        default="", group="Advanced"),
+            ConfigField("pool_wake_spaces", "Pool: Automatically Wake (comma-separated)", ConfigFieldType.TEXT,
+                        default="", group="Advanced"),
             ConfigField("space_batch_size", "Space Batch Size", ConfigFieldType.INT,
-                        default=128, min=1, max=MAX_SPACE_BATCH, step=1, group="Advanced"),
+                        default=DEFAULT_SPACE_BATCH, min=1, max=MAX_SPACE_BATCH, step=1, group="Advanced"),
             ConfigField("cache_reference_codes", "Cache Reference Encoding", ConfigFieldType.BOOL,
                         default=True, group="Advanced"),
             ConfigField("gpu_workers", "Concurrent GPU Jobs", ConfigFieldType.INT,

@@ -161,6 +161,55 @@ def test_interrupted_space_clip_resumes_without_loading_local_model(tmp_path, mo
         engine.worker.stop()
 
 
+def test_desktop_space_batch_can_fill_past_the_asyncio_thread_limit(tmp_path, monkeypatch):
+    engine = audio8_tts.Audio8Engine()
+    refs = tmp_path / "engines" / "audio8" / "refs"
+    refs.mkdir(parents=True)
+    voice = refs / "reference.wav"
+    sf.write(voice, np.ones(100, dtype=np.float32), 44100)
+    voice.with_suffix(".txt").write_text("Test reference.", encoding="utf-8")
+    config = dict(voice=voice.stem, lang_code="English", engine_id="audio8",
+                  render_location="space", space_batch_size=128, project_dir=str(tmp_path),
+                  out_dir=str(tmp_path / "out"), format="wav", segment_naming="cache_key")
+    sizes = []
+
+    def render_batch(self, batch):
+        sizes.append(len(batch))
+        return [np.ones(200, np.float32) for _ in batch]
+
+    monkeypatch.setattr(Audio8SpaceRun, "_render_batch", render_batch)
+
+    async def render():
+        asyncio.get_running_loop().set_default_executor(ThreadPoolExecutor(max_workers=4))
+        clips = [(str(i), f"Test segment {i}.", config) for i in range(130)]
+        return await engine.generate_dirty_clips(clips)
+
+    try:
+        assert all(result["success"] for result in asyncio.run(render()))
+        assert sizes == [128, 2]
+    finally:
+        engine.worker.stop()
+
+
+def test_hidden_worker_error_reduces_batch_without_skipping_segments(monkeypatch):
+    from kokoro_hf.engines.audio8_hf import _WorkerBatchFailed
+
+    attempts = []
+
+    def render(batch):
+        attempts.append(len(batch))
+        if len(batch) > 16:
+            raise _WorkerBatchFailed("Space worker failed")
+        return batch
+
+    with Audio8SpaceRun(threading.Event(), batch_size=32) as run:
+        run._client = object()
+        monkeypatch.setattr(run, "_render_request", render)
+        assert run._render_batch(list(range(50))) == list(range(50))
+        assert attempts == [32, 16, 16, 16, 2]
+        assert run.batch_size == 16
+
+
 def test_space_job_retries_temporary_failures(monkeypatch):
     import httpx
 
@@ -333,6 +382,31 @@ def test_worker_gradio_contract(tmp_path, monkeypatch):
         assert len(split_info["items"]) == 4
         assert split_info["gpu_batch_sizes"] == [2, 2]
         monkeypatch.setattr(Model, "generate", original_generate)
+        original_decode = Model.decode_audio
+        decode_counts = []
+        samples = 44100
+        tone = 0.1 * torch.sin(2 * torch.pi * 10000 * torch.arange(samples) / 44100)
+
+        def noisy_then_clean(self, codes):
+            decode_counts.append(codes)
+            if len(decode_counts) == 1:
+                return torch.stack((tone, torch.zeros_like(tone))), torch.full((codes,), samples)
+            return original_decode(self, codes)
+
+        monkeypatch.setattr(Model, "decode_audio", noisy_then_clean)
+        recovered = await demo.process_api(functions["audio8_render"], args, state=state)
+        assert decode_counts == [2, 1]
+        assert recovered["data"][1].model_dump()["items"] == [
+            {"wav_index": 0, "samples": 24}, {"error": "token_limit"},
+        ]
+        monkeypatch.setattr(Model, "decode_audio", lambda self, codes: (
+            tone.repeat(codes, 1), torch.full((codes,), samples),
+        ))
+        persistent = await demo.process_api(
+            functions["audio8_render"], [["Persistent noise."], OPTIONS, ref_id, None], state=state,
+        )
+        assert persistent["data"][1].model_dump()["items"] == [{"error": "audio_artifact"}]
+        monkeypatch.setattr(Model, "decode_audio", original_decode)
         with pytest.raises(gr.Error, match="between 1 and 32"):
             await demo.process_api(functions["audio8_render"],
                                    [["Piece."] * 33, OPTIONS, ref_id, None], state=state)

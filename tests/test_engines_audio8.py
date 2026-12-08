@@ -78,6 +78,7 @@ def test_config_schema_shape(audio8_engine):
         "lang_code", "voice", "speed", "segment_target_words", "segment_at_paragraphs", "segment_at_sentences", "segment_at_pauses", "format", "num_threads",
         "caching", "cache_reference_codes",
         "gpu_workers", "gpu_batch_size", "fast_cuda_matmul", "render_location", "space_batch_size",
+        "pool_local_gpus", "pool_spaces", "pool_wake_spaces",
         "max_new_tokens", "temperature", "top_p", "top_k",
     }
 
@@ -95,7 +96,7 @@ def test_config_schema_shape(audio8_engine):
     assert by_key["gpu_batch_size"].default == 0
     assert by_key["fast_cuda_matmul"].default is False
     assert by_key["render_location"].default == "local"
-    assert by_key["space_batch_size"].default == 128
+    assert by_key["space_batch_size"].default == 16
     assert by_key["space_batch_size"].max == 512
     # Model-specific sampling knobs get their own group, not Generation/Advanced.
     assert by_key["max_new_tokens"].group == "Model"

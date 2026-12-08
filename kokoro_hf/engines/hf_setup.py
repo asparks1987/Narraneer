@@ -22,6 +22,7 @@ SPACE_NAME = "narraneer-render"
 PREVIOUS_SPACE_NAME = "kokorohf-render"
 LEGACY_SPACE_NAME = "kokorogui-render"
 ZERO_GPU = "zero-a10g"
+T4_SMALL = "t4-small"
 WORKER_FILES = ("app.py", "audio8_worker.py", "README.md", "requirements.txt", "packages.txt")
 DEPLOY_DIR = Path(__file__).resolve().parents[2] / "deploy"
 WORKER_DIR = DEPLOY_DIR / "space"
@@ -80,8 +81,8 @@ def _http_status(error):
 
 
 def create_renderer_space(api, repo, token, new_hardware):
-    """Create a private Space. Dedicated hardware selection stays in the browser."""
-    options = {"space_hardware": ZERO_GPU} if new_hardware == ZERO_GPU else {}
+    """Create a private Space with the selected starting hardware."""
+    options = {"space_hardware": new_hardware} if new_hardware is not None else {}
     try:
         api.create_repo(repo, repo_type="space", private=True, space_sdk="gradio",
                         token=token, exist_ok=False, **options)
@@ -175,7 +176,7 @@ def _probe(repo, token, cancel):
         run._connect()
 
 
-def provision(token, name, cancel, status, *, new_hardware=ZERO_GPU, api=None, probe=_probe, timeout=1800):
+def provision(token, name, cancel, status, *, new_hardware=T4_SMALL, api=None, probe=_probe, timeout=1800):
     """Create or resume only the Space this app created, or reuse a healthy one."""
     prefer_ipv4()
     name = _validated_name(name)

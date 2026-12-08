@@ -26,6 +26,7 @@ SAMPLE_RATE = 44100
 MAX_REFERENCE_SECONDS = 30
 PROTOCOL = 3
 MAX_SPACE_BATCH = 512
+DEFAULT_SPACE_BATCH = 16
 # A waking dedicated Space can take 20–40 seconds to accept its first request.
 # Keep the retries bounded, but allow a complete slow-start window before the
 # desktop reports a connectivity failure.
@@ -39,6 +40,15 @@ class Audio8SpaceError(RuntimeError):
 
 class _ReferenceExpired(Audio8SpaceError):
     pass
+
+
+class _WorkerBatchFailed(Audio8SpaceError):
+    """Gradio reported a render exception without its underlying details."""
+
+
+def _hidden_worker_error(exc):
+    return (type(exc).__name__ == "AppError"
+            and "has not enabled verbose error reporting" in str(exc).casefold())
 
 
 @dataclass
@@ -93,6 +103,8 @@ def checked_space(get, repo=None):
 
 
 def _temporary_connection_error(exc):
+    if _hidden_worker_error(exc):
+        return False
     if (
         isinstance(exc, (httpx.TransportError, ConnectionError, TimeoutError, OSError))
         or (isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code in TRANSIENT_HTTP_STATUS)
@@ -362,22 +374,29 @@ class Audio8SpaceRun:
             self._connect()
         # The first batch may have been queued before the Space advertised its limit.
         rendered = []
-        for start in range(0, len(batch), self.batch_size):
-            rendered.extend(self._render_request_with_capacity_retry(batch[start:start + self.batch_size]))
+        start = 0
+        while start < len(batch):
+            end = start + self.batch_size
+            rendered.extend(self._render_request_with_capacity_retry(batch[start:end]))
+            start = end
         return rendered
 
     def _render_request_with_capacity_retry(self, batch):
-        """Split only GPU-capacity failures; connection failures keep retry semantics."""
+        """Retry smaller batches when the worker cannot complete a large one."""
         try:
             return self._render_request(batch)
         except Audio8SpaceError as error:
             message = str(error).casefold()
+            hidden_failure = isinstance(error, _WorkerBatchFailed)
             capacity = any(part in message for part in ("out of gpu memory", "batch too large", "too many items"))
+            capacity = capacity or (hidden_failure and len(batch) > 16)
             if not capacity or len(batch) <= 1:
                 raise
             midpoint = max(1, len(batch) // 2)
             if self.on_status:
-                self.on_status(f"GPU batch was too large; retrying as {midpoint}+{len(batch) - midpoint}…", False)
+                reason = "Space batch failed" if hidden_failure else "GPU batch was too large"
+                self.on_status(f"{reason}; retrying as {midpoint}+{len(batch) - midpoint}…", False)
+            self.batch_size = min(self.batch_size, len(batch) - midpoint)
             self.cancel.wait(0)
             return (self._render_request_with_capacity_retry(batch[:midpoint])
                     + self._render_request_with_capacity_retry(batch[midpoint:]))
@@ -389,6 +408,11 @@ class Audio8SpaceRun:
         try:
             path, info = self._call("/audio8_render", texts, batch[0].options, ref_id)
         except Exception as exc:
+            if _hidden_worker_error(exc):
+                raise _WorkerBatchFailed(
+                    f"The Space worker failed while rendering {len(texts)} segments. "
+                    "Check the Space runtime logs for the underlying error."
+                ) from exc
             error = _job_error(exc)
             if isinstance(error, _ReferenceExpired):
                 self._references.pop(batch[0].group[:2], None)
@@ -424,6 +448,11 @@ class Audio8SpaceRun:
 
     @staticmethod
     def _read_piece(bundle, item, count):
+        if item.get("error") == "audio_artifact":
+            return Audio8SpaceError(
+                "Audio8 detected a noise burst even after retrying this segment. "
+                "Try regenerating the clip or use Local rendering."
+            )
         if item.get("error") == "token_limit":
             return Audio8SpaceError(
                 "Audio8 reached its token limit before finishing a segment. Increase Max New Tokens or use shorter segments."

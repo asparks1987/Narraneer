@@ -111,7 +111,7 @@ def test_migration_keeps_a_value_an_engine_already_has():
 def test_audio8_space_batch_migrates_old_default_once():
     settings = {"engines": {"audio8": {"space_batch_size": 1}}}
     qt_settings.migrate_engine_settings(settings, engine_ids=["audio8"])
-    assert settings["engines"]["audio8"]["space_batch_size"] == 128
+    assert settings["engines"]["audio8"]["space_batch_size"] == 16
     settings["engines"]["audio8"]["space_batch_size"] = 1
     qt_settings.migrate_engine_settings(settings, engine_ids=["audio8"])
     assert settings["engines"]["audio8"]["space_batch_size"] == 1
