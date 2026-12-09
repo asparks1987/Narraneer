@@ -5,8 +5,7 @@
 
 Builds a `QtTTSApp` against `tests.conftest.StubEngine` (no Kokoro, no
 eSpeak, no audio device) in a temp working directory, loads a small sample
-project with three characters, marks two clips as generated with synthetic
-audio so the timeline shows waveforms next to estimated clips, and grabs
+project with three characters, adds synthetic waveforms to its clips, and grabs
 the window. `--subproject` turns the last line into a subproject (phase 4),
 so the transcript shows its placeholder line and the timeline its block and
 breadcrumb. `--details` turns on Options > Transcript details with a small
@@ -32,19 +31,28 @@ sys.path.insert(0, ROOT)
 import numpy as np  # noqa: E402
 import soundfile as sf  # noqa: E402
 
-# The same short radio drama the docs site's home page shows.
-SAMPLE_TEXT = (
-    "The house at the end of the lane had been empty for years.\n"
-    "She pushed the door. It didn't creak, and somewhere inside a radio was playing.\n"
-    "Marta, come in. Marta, are you there?\n"
-    "I'm in the kitchen. The light is on, and the kettle is still warm."
+# Original sample manuscript for public screenshots.
+SAMPLE_LINES = (
+    ("Narrator", "The Lantern Atlas"),
+    ("Narrator", "At low tide, the harbor keeper found a brass key tucked beneath the lighthouse door."),
+    ("Mira", "Look at the teeth. They're cut like islands."),
+    ("Narrator", "Mira turned the key over. A tiny compass rose caught the last of the light."),
+    ("Kit", "Then we'd better find the lock before the tide comes in."),
+    ("Narrator", "Out beyond the breakwater, a lamp blinked twice and went dark."),
 )
+SAMPLE_TEXT = "\n".join(line for _, line in SAMPLE_LINES)
 
 
 def _write_tone(path: str, seconds: float, freq: float, rate: int = 24000) -> None:
     t = np.linspace(0, seconds, int(rate * seconds), endpoint=False)
-    env = 0.5 + 0.5 * np.sin(2 * np.pi * 0.7 * t)
-    data = (0.4 * np.sin(2 * np.pi * freq * t) * env).astype(np.float32)
+    rng = np.random.default_rng(int(seconds * 1000 + freq))
+    env = np.zeros_like(t)
+    center = 0.11
+    while center < seconds - 0.1:
+        width = rng.uniform(0.025, 0.075)
+        env += rng.uniform(0.08, 0.6) * np.exp(-0.5 * ((t - center) / width) ** 2)
+        center += rng.uniform(0.11, 0.31)
+    data = (np.sin(2 * np.pi * freq * t) * env).astype(np.float32)
     sf.write(path, data, rate)
 
 
@@ -70,9 +78,6 @@ def build_app(workdir: str, theme_name: str, subproject: bool = False, details: 
     from kokoro_hf.qt.docks import video_dock  # noqa: E402
 
     video_dock.PLAYER_ENABLED = False
-    os.makedirs(qt_app_module.FX_PRESETS_DIR, exist_ok=True)
-    with open(os.path.join(qt_app_module.FX_PRESETS_DIR, "Echo.json"), "w", encoding="utf-8") as f:
-        f.write('{"delay_enabled": true, "delay_time": 0.3, "delay_feedback": 0.3, "delay_mix": 0.4}')
 
     qapp = QApplication.instance() or QApplication(sys.argv)
     from kokoro_hf.qt import settings as qt_settings  # noqa: E402
@@ -82,54 +87,48 @@ def build_app(workdir: str, theme_name: str, subproject: bool = False, details: 
     if details:
         settings["transcript_details"] = True
         settings["segment_target_words"] = 6
-        settings["lexicon"] = {"Marta": "Marrta"}
+        settings["lexicon"] = {"Mira": "Meera"}
+    settings["default_engine"] = "audio8"
     qt_settings.save_settings(qt_app_module.CONFIG_FILE, settings)
 
     app = qt_app_module.QtTTSApp()
     doc = app.document
     doc.characters = [
-        Character.from_preset_dict("Narrator", {"voice": "af_heart"}, highlight_color=DEFAULT_HIGHLIGHT_PALETTE[0]),
-        Character.from_preset_dict("Tomas", {"voice": "am_michael", "fx_preset": "Echo"},
-                                   highlight_color=DEFAULT_HIGHLIGHT_PALETTE[1]),
-        Character.from_preset_dict("Marta", {"voice": "bf_emma"}, highlight_color=DEFAULT_HIGHLIGHT_PALETTE[2]),
+        Character.from_preset_dict(name, {"voice": ""}, highlight_color=color, backend_id="audio8")
+        for name, color in zip(("Narrator", "Mira", "Kit"),
+                               (DEFAULT_HIGHLIGHT_PALETTE[1], DEFAULT_HIGHLIGHT_PALETTE[0],
+                                DEFAULT_HIGHLIGHT_PALETTE[2]))
     ]
     doc.tracks = [Track(name=c.name, character_id=c.id, order_index=i) for i, c in enumerate(doc.characters)]
-    narrator, tomas, marta = doc.characters
-
     app.editor.load_text(SAMPLE_TEXT)
     doc.set_plain_text(SAMPLE_TEXT)
-    lines = SAMPLE_TEXT.split("\n")
-    offsets = []
+    characters = {character.name: character for character in doc.characters}
+    clips = []
     pos = 0
-    for line in lines:
-        offsets.append((pos, pos + len(line)))
+    for name, line in SAMPLE_LINES:
+        clips.append(doc.assign_character_to_range(pos, pos + len(line), characters[name].id))
         pos += len(line) + 1
-    c1 = doc.assign_character_to_range(offsets[0][0], offsets[1][1], narrator.id)
-    c2 = doc.assign_character_to_range(offsets[2][0], offsets[2][1], tomas.id)
-    c3 = doc.assign_character_to_range(offsets[3][0], offsets[3][1], marta.id)
 
-    # Two generated clips (waveforms), one still estimated (dashed).
     audio_dir = os.path.join(workdir, "audio")
     os.makedirs(audio_dir, exist_ok=True)
-    for clip, seconds, freq in ((c1, 6.5, 220.0), (c2, 3.2, 330.0)):
+    for clip, seconds in zip(clips, (2.1, 6.1, 3.5, 5.7, 4.1, 5.4)):
         text = doc.clip_text(clip)
         config = app._assemble_clip_config(clip)
-        expected = compute_expected_cache_hash(text, config)
+        expected = compute_expected_cache_hash(text, config, key_fn=doc.segment_key_fn, clip=clip)
         # One file per segment, so the clip is clean at any segment target.
         pieces = predict_segment_texts(spoken_text(text, config), config)
         results = []
         for i, piece in enumerate(pieces):
             path = os.path.join(audio_dir, f"{clip.id}_{i}.wav")
             piece_s = seconds * len(piece) / max(1, sum(len(p) for p in pieces))
-            _write_tone(path, piece_s, freq)
+            _write_tone(path, piece_s, 220.0)
             results.append({"text": piece, "path": path, "duration": piece_s})
         clip.segments = build_segments_from_results(expected, results)
         clip.status = "generated"
     if subproject:
-        start, end = doc.clip_extent(c3.id)
+        start, end = doc.clip_extent(clips[-1].id)
         app.new_subproject(start, end, title="Chapter 2")
         app.editor.load_text(doc.text)
-    del c3
 
     app.editor.rehighlight()
     app.transcript_dock.refresh_character_choices()
@@ -157,6 +156,7 @@ def main() -> None:
     app.show()
     for _ in range(3):  # let the deferred showEvent proportion pass run
         qapp.processEvents()
+    app.settings_dock.raise_()
     app.timeline_dock.timeline_view.set_playhead(4.2)
     qapp.processEvents()
     app.grab().save(out)
