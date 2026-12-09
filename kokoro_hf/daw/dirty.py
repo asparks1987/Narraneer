@@ -112,6 +112,8 @@ def is_clip_dirty(clip, text: str, config: dict, key_fn=None, file_exists=None) 
         return False
     if getattr(clip, "source", None) == "nested":
         return True
+    if (clip.extra or {}).get("regeneration_requested"):
+        return True
     if not clip.segments:
         return True
     # A segment baked with its FX at generation time (pre non-destructive

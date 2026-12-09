@@ -126,6 +126,15 @@ class ReleaseTests(unittest.TestCase):
                 release.upload_artifacts(draft, tag, Path(), {msi: "new"})
         command.assert_not_called()
 
+    def test_pages_can_publish_before_the_first_installer(self):
+        with tempfile.TemporaryDirectory() as temp:
+            destination = Path(temp) / "site"
+            release.render_pages(DOCS, destination, release.page_downloads([]))
+            for name in ("index.html", "install.html"):
+                html = (destination / name).read_text(encoding="utf-8")
+                self.assertIn("after the first release", html)
+                self.assertNotIn('data-release-link="installer"', html)
+
     def test_pages_uses_highest_complete_prerelease(self):
         tag = "v4.0.10"
         published = [

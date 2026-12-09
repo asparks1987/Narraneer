@@ -259,7 +259,7 @@ def test_reference_store_preserves_stable_versions_on_overwrite(isolated_audio8_
     assert [record["id"] for record in records] == ["v002", "v001"]
     assert Audio8ReferenceStore.get_transcript("Alice@v001") == "First wording."
     assert Audio8ReferenceStore.get_transcript("Alice") == "Second wording."
-    assert Audio8ReferenceStore.find_wav("Alice@v001").endswith(".versions\\Alice\\v001.wav")
+    assert Path(Audio8ReferenceStore.find_wav("Alice@v001")).parts[-3:] == (".versions", "Alice", "v001.wav")
 
     saved_path = Audio8ReferenceStore.save_reference("Alice", a_wav, "Hello, this is Alice speaking.")
     assert os.path.exists(saved_path)

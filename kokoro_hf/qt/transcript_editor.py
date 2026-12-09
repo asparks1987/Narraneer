@@ -81,7 +81,7 @@ from typing import Callable, Optional
 
 from PySide6.QtCore import QEvent, QMimeData, QRect, QSize, Qt, QTimer
 from PySide6.QtGui import (
-    QColor, QDragLeaveEvent, QFont, QKeySequence, QPainter, QPen, QPolygon, QSyntaxHighlighter, QTextCharFormat,
+    QColor, QContextMenuEvent, QDragLeaveEvent, QFont, QKeySequence, QPainter, QPen, QPolygon, QSyntaxHighlighter, QTextCharFormat,
     QTextCursor,
 )
 from PySide6.QtCore import QPoint
@@ -90,7 +90,10 @@ from PySide6.QtWidgets import QMenu, QTextEdit, QToolTip, QWidget
 from kokoro_hf.daw import fit as fit_ops
 from kokoro_hf.daw import derived, imported, segment_view
 from kokoro_hf.daw.auto_split import plan_auto_split_clips
-from kokoro_hf.daw.undo import ApplyWordsCommand, AssignCharacterCommand, JoinClipsCommand, SplitClipAtCommand, TextEditCommand
+from kokoro_hf.daw.undo import (
+    ApplyWordsCommand, AssignCharacterCommand, CompositeCommand, JoinClipsCommand,
+    SetFieldCommand, SplitClipAtCommand, TextEditCommand,
+)
 from kokoro_hf.engine.segmenting import PAUSE, WORD
 from kokoro_hf.qt import project as project_io
 from kokoro_hf.qt import theme
@@ -1356,10 +1359,12 @@ class TranscriptEditor(QTextEdit):
             return
         cursor = self.textCursor()
         clip = self.app.document.clip_covering(cursor.selectionStart())
-        if clip is not None:
-            self.app.selection.select_clip(clip.id)
-        elif cursor.hasSelection():
+        if cursor.hasSelection() and (
+            clip is None or self.app.document.clip_covering(cursor.selectionEnd() - 1) is not clip
+        ):
             self.app.selection.select_range(cursor.selectionStart(), cursor.selectionEnd())
+        elif clip is not None:
+            self.app.selection.select_clip(clip.id)
         else:
             self.app.selection.clear()
 
@@ -1549,10 +1554,13 @@ class TranscriptEditor(QTextEdit):
     # -- Characters menu -----------------------------------------------------
 
     def contextMenuEvent(self, event) -> None:  # noqa: N802 (Qt override)
-        menu = self._build_context_menu()
+        position = None
+        if event.reason() == QContextMenuEvent.Reason.Mouse:
+            position = self.cursorForPosition(event.pos()).position()
+        menu = self._build_context_menu(position)
         menu.exec(event.globalPos())
 
-    def _build_context_menu(self) -> QMenu:
+    def _build_context_menu(self, position=None) -> QMenu:
         """Split out from `contextMenuEvent` so tests can inspect the menu's
         contents without ever calling the blocking `.exec()`."""
         menu = self.createStandardContextMenu()
@@ -1568,6 +1576,12 @@ class TranscriptEditor(QTextEdit):
         menu.addSeparator()
         menu.addAction("Auto-split", self.app.auto_split).setEnabled(
             not self.isReadOnly() and not self.app.is_busy())
+
+        stale_clips = self._clips_to_mark_stale(position)
+        mark_stale = menu.addAction("Mark Stale")
+        mark_stale.setToolTip("Queue the affected clips for their next generation.")
+        mark_stale.setEnabled(bool(stale_clips) and not self.isReadOnly() and not self.app.is_busy())
+        mark_stale.triggered.connect(lambda: self._mark_clips_stale(stale_clips))
 
         selection_repair = menu.addAction("Regenerate selection…")
         selection_repair.setToolTip("Audition the selected passage, then split and regenerate only that passage.")
@@ -1599,6 +1613,30 @@ class TranscriptEditor(QTextEdit):
         pronunciation.triggered.connect(self._open_pronunciation_rule)
 
         return menu
+
+    def _clips_to_mark_stale(self, position):
+        document = self.app.document
+        cursor = self.textCursor()
+        start, end = cursor.selectionStart(), cursor.selectionEnd()
+        if cursor.hasSelection() and (position is None or start <= position < end):
+            clips = [
+                clip for clip in document.clips
+                if (extent := document.clip_extent(clip.id)) is not None
+                and extent[0] < end and start < extent[1]
+            ]
+        else:
+            clips = [document.clip_covering(cursor.position() if position is None else position)]
+        return [clip for clip in clips if clip is not None and clip.source == "generated"
+                and not clip.extra.get("regeneration_requested")]
+
+    def _mark_clips_stale(self, clips):
+        if not clips or self.isReadOnly() or self.app.is_busy():
+            return
+        self.app.document.undo_stack.push(CompositeCommand([
+            SetFieldCommand("clip", clip.id, "extra", True, key="regeneration_requested")
+            for clip in clips
+        ]))
+        self.app.set_status(f"Marked {len(clips)} clip(s) stale for regeneration.", "info")
 
     def _selection_can_be_repaired(self) -> bool:
         cursor = self.textCursor()

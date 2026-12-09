@@ -241,11 +241,25 @@ def page_downloads(releases):
             "checksum": f"{RELEASES}/download/{tag}/{checksum}",
             "notes": f"{RELEASES}/tag/{tag}",
         }
-    raise ValueError("No published release contains both Windows assets.")
+    return None
 
 
 def render_pages(source, destination, downloads):
     shutil.copytree(source, destination)
+    if downloads is None:
+        for name in ("index.html", "install.html"):
+            path = destination / name
+            html = path.read_text(encoding="utf-8")
+            html = re.sub(r'<a\b[^>]*data-release-link="(?:installer|checksum)"[^>]*>[^<]*</a>',
+                          "", html)
+            message = '<p>The Windows installer will appear here after the first release.</p>'
+            marker = '<div class="book-actions" id="install">' if name == "index.html" else '<main'
+            if name == "index.html":
+                html = html.replace(marker, marker + message, 1)
+            else:
+                html = re.sub(r'(<main\b[^>]*>)', lambda match: match[1] + message, html, count=1)
+            path.write_text(html, encoding="utf-8")
+        return
     for name, markers in (("index.html", ("installer", "notes")), ("install.html", ("installer", "checksum", "notes"))):
         path = destination / name
         html = path.read_text(encoding="utf-8")
@@ -278,9 +292,10 @@ def main():
         publish(args.tag, args.commit, args.artifacts)
     else:
         downloads = page_downloads(get_releases())
-        for kind in ("installer", "checksum"):
-            subprocess.run(("curl", "--fail", "--silent", "--show-error", "--location", "--head",
-                            "--output", os.devnull, downloads[kind]), check=True)
+        if downloads is not None:
+            for kind in ("installer", "checksum"):
+                subprocess.run(("curl", "--fail", "--silent", "--show-error", "--location", "--head",
+                                "--output", os.devnull, downloads[kind]), check=True)
         render_pages(args.source, args.destination, downloads)
 
 

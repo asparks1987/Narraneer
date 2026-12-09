@@ -92,4 +92,4 @@ def test_audio8_reference_key(isolated_dirs, isolated_audio8_refs):
         engine.worker.stop()
     # Audio8's inference revision and sampling/cache settings are part of the
     # generation fingerprint, so this pin changes when that contract changes.
-    assert key == "799f4c52b8f937f3cf5db4316839a8bff22fa60f39a9db8de6356c7515a2c756"
+    assert key == "60228d17e522b16151fa4fc69d34014e0837257e499f6261297fe4cc98555a35"

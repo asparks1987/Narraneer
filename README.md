@@ -52,6 +52,10 @@ The desktop no longer silently overwrites an existing Space during normal connec
 
 Narraneer applies an IPv4-first policy to Hugging Face and Gradio connections and retries transient DNS, connection, timeout, and server errors with backoff. Hugging Face model downloads use the normal HTTPS Hub transport instead of the optional Xet transfer path, which avoids a common source of intermittent connectivity failures on Windows networks. A failed cloud job is reported only after the retry window is exhausted; it can still be cancelled from the progress panel.
 
+### Public browser preview
+
+The [public preview source](deploy/public/README.md) offers short voice-cloning previews with a sample voice or an uploaded WAV and matching transcript. Visitors can play or download the result without an account or token. The preview runs in its own public Space on a dedicated GPU.
+
 ## Run from source
 
 On Windows, install Python 3.12 x64 with the `py` launcher, then run `run.bat`. The first run creates a virtual environment and installs the dependencies, including CPU PyTorch. Each launch runs your current source files directly, so you can close and relaunch after editing without rebuilding the MSI.

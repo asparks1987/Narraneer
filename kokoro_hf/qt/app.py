@@ -1506,6 +1506,8 @@ class QtTTSApp(SubprojectsMixin, QMainWindow):
                     config["voice"] = versioned
         config["project_dir"] = project.project_dir
         config["take"] = int(clip.overrides.get("take", 0) or 0)
+        if clip.extra.get("regeneration_requested"):
+            config["regenerate"] = True
         return config
 
     def _variant_voice(self, clip, project=None):

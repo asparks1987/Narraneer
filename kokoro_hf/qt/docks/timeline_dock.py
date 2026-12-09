@@ -840,6 +840,7 @@ class TimelineDock(QDockWidget):
         else:
             clip.overrides.pop("take", None)
         clip.status = "generated"
+        clip.extra.pop("regeneration_requested", None)
         if was_approved:
             clip.extra["approval_stale"] = True
             marker = "[Approval stale] Audio was regenerated; re-review this take."

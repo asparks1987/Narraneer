@@ -1,4 +1,4 @@
-"""Audio8 endpoints for the private Gradio dedicated GPU renderer."""
+"""Shared Audio8 inference for the dedicated renderer and public preview."""
 from hashlib import sha256
 from io import BytesIO
 import json
@@ -80,7 +80,7 @@ def _sampling(settings):
     return {**{key: settings[key] for key in limits}, "fast_cuda_matmul": fast}
 
 
-def add_audio8_endpoints():
+def add_audio8_endpoints(*, preview_only=False):
     try:
         max_batch = int(os.environ.get("NARRANEER_MAX_BATCH", str(DEFAULT_MAX_BATCH)))
     except ValueError:
@@ -88,6 +88,8 @@ def add_audio8_endpoints():
     if not 1 <= max_batch <= MAX_BATCH_LIMIT:
         raise ValueError(f"NARRANEER_MAX_BATCH must be an integer from 1 to {MAX_BATCH_LIMIT}.")
     device = "cuda" if torch.cuda.is_available() else "cpu"
+    if preview_only and device != "cuda":
+        raise RuntimeError("Narraneer Public Preview requires a dedicated CUDA GPU.")
     name = torch.cuda.get_device_name() if device == "cuda" else "CPU"
     print(f"Python {platform.python_version()}, PyTorch {torch.__version__}, CUDA available: "
           f"{torch.cuda.is_available()}, device: {name}", flush=True)
@@ -102,27 +104,14 @@ def add_audio8_endpoints():
     # FP32 also supports pre-Ampere cards and the codec's CPU path.
     dtype = torch.float32
     print("Loading Audio8 model, processor and codec...", flush=True)
-    processor = AutoProcessor.from_pretrained(MODEL, revision=REVISION, trust_remote_code=True)
+    auth = {"token": False} if preview_only else {}
+    processor = AutoProcessor.from_pretrained(MODEL, revision=REVISION, trust_remote_code=True, **auth)
     model = AutoModel.from_pretrained(
-        MODEL, revision=REVISION, trust_remote_code=True, torch_dtype=dtype,
+        MODEL, revision=REVISION, trust_remote_code=True, torch_dtype=dtype, **auth,
     ).to(device).eval()
     model.load_codec(device=device, dtype=dtype)
     model_lock = Lock()
     print("Audio8 ready.", flush=True)
-
-    with gr.Group(visible=False):
-        reference = gr.File(label="Reference WAV", file_types=[".wav"], visible=False)
-        transcript = gr.Textbox(label="Reference transcript", visible=False)
-        texts = gr.JSON(label="Ordered segment texts", visible=False)
-        settings = gr.JSON(label="Sampling settings", visible=False)
-        codes_state = gr.State(time_to_live=1800)
-        reference_id = gr.Textbox(label="Prepared reference ID", visible=False)
-        info = gr.JSON(visible=False)
-        files = gr.File(visible=False)
-        prepared = gr.Button("Prepare reference", visible=False)
-        render = gr.Button("Render segments", visible=False)
-        health = gr.Button("Audio8 status", visible=False)
-        health_info = gr.Textbox(visible=False)
 
     @torch.inference_mode()
     def encode(audio_values, audio_lengths):
@@ -235,6 +224,41 @@ def add_audio8_endpoints():
         midpoint = len(pieces) // 2
         yield from infer_pieces(pieces[:midpoint], codes, text, options, batch_sizes, retry_noise=retry_noise)
         yield from infer_pieces(pieces[midpoint:], codes, text, options, batch_sizes, retry_noise=retry_noise)
+
+    def render_preview(path, transcript, manuscript):
+        references, prepared = prepare_reference(path, transcript, None)
+        codes, reference_text = references[prepared["reference_id"]]
+        segments = textwrap.wrap(" ".join(manuscript.split()), width=200)
+        options = {"max_new_tokens": 300, "temperature": 0.8, "top_p": 0.95,
+                   "top_k": 50, "fast_cuda_matmul": False}
+        buffer = BytesIO()
+        with sf.SoundFile(buffer, "w", RATE, 1, subtype="FLOAT", format="WAV") as output:
+            for start in range(0, len(segments), max_batch):
+                group = segments[start:start + max_batch]
+                for waveform, length, complete, _, _ in infer_pieces(group, codes, reference_text, options):
+                    if length is None:
+                        raise gr.Error("Audio8 detected a noise burst after retrying the preview.")
+                    if not complete or length == 0:
+                        raise gr.Error("The preview was incomplete. Try a shorter passage.")
+                    output.write(waveform[:length])
+        return buffer.getvalue()
+
+    if preview_only:
+        return render_preview
+
+    with gr.Group(visible=False):
+        reference = gr.File(label="Reference WAV", file_types=[".wav"], visible=False)
+        transcript = gr.Textbox(label="Reference transcript", visible=False)
+        texts = gr.JSON(label="Ordered segment texts", visible=False)
+        settings = gr.JSON(label="Sampling settings", visible=False)
+        codes_state = gr.State(time_to_live=1800)
+        reference_id = gr.Textbox(label="Prepared reference ID", visible=False)
+        info = gr.JSON(visible=False)
+        files = gr.File(visible=False)
+        prepared = gr.Button("Prepare reference", visible=False)
+        render = gr.Button("Render segments", visible=False)
+        health = gr.Button("Audio8 status", visible=False)
+        health_info = gr.Textbox(visible=False)
 
     def render_batch(pieces, settings_value, key, state, *, scratch=None):
         if state is None or key not in state:
